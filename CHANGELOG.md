@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-11-28
+
 ### Changed
 - **Faster speech-to-text by default.** The STT daemon now defaults to Parakeet v3
   (MLX) instead of `openai-whisper`; a fresh install no longer pulls
