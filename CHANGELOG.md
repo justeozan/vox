@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Changed
+- **The pill is now a tiny, permanent water drop.** A 28 px glass bead at all
+  times, even while listening, thinking or speaking: state is read from the
+  glyph's colour and tempo (plus a small dot for a pending announcement), and
+  the live transcript shows as a floating caption above the bead. Clicking it
+  still unfolds the worktree list, which falls back to the bead when closed.
+  The "Drop" idle-delay setting is gone (`drop_after_secs` in an old settings
+  file is simply ignored).
 - **Faster speech-to-text by default.** The STT daemon now defaults to Parakeet v3
   (MLX) instead of `openai-whisper`; a fresh install no longer pulls
   `openai-whisper` (and its torch dependency) nor needs ffmpeg for STT. A model

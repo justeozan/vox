@@ -110,7 +110,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 2px;
     pointer-events: none;
     z-index: 2;
     opacity: 0;
@@ -119,13 +119,13 @@
   }
   .drop-glyph span {
     display: block;
-    width: 3px;
+    width: 2px;
     border-radius: 2px;
     background: rgba(255,255,255,0.88);
     transition: background 0.3s;
   }
-  .drop-glyph span:nth-child(1), .drop-glyph span:nth-child(3) { height: 7px; }
-  .drop-glyph span:nth-child(2) { height: 13px; }
+  .drop-glyph span:nth-child(1), .drop-glyph span:nth-child(3) { height: 5px; }
+  .drop-glyph span:nth-child(2) { height: 10px; }
   body.dropped .drop-glyph {
     opacity: 1;
     transform: scale(1);
@@ -134,7 +134,24 @@
   body.dropped .drop-glyph span { animation: dropBreathe 2.8s ease-in-out infinite; }
   body.dropped .drop-glyph span:nth-child(2) { animation-delay: 0.35s; }
   body.dropped .drop-glyph span:nth-child(3) { animation-delay: 0.7s; }
-  body.dropped.running .drop-glyph span { background: var(--violet); }
+  /* State lives in the glyph: colour + tempo (the shell rim/glow carries it too). */
+  body.dropped.running .drop-glyph span, body.dropped.announcing .drop-glyph span { background: var(--violet); }
+  body.dropped.listening .drop-glyph span, body.dropped.active .drop-glyph span { background: #4ade80; animation-duration: 0.9s; }
+  body.dropped.dictating .drop-glyph span { background: #f472b6; animation-duration: 0.9s; }
+  body.dropped.speaking .drop-glyph span { background: #60a5fa; animation-duration: 1.2s; }
+  body.dropped.thinking .drop-glyph span, body.dropped.dictation-processing .drop-glyph span { background: #f59e0b; animation-duration: 1.6s; }
+  /* A pending announcement: one small violet dot on the bead's rim. */
+  body.dropped.has-announce .drop-glyph::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--violet);
+    box-shadow: 0 0 6px var(--violet);
+  }
   @keyframes dropBreathe {
     0%, 100% { transform: scaleY(0.7); }
     50%      { transform: scaleY(1.15); }
@@ -384,15 +401,16 @@
   body.running .waveform span   { background: rgba(167,139,250,0.4); }
   body.boot .waveform span      { background: rgba(196,181,253,0.9); }
   body.announcing .waveform span { background: rgba(167,139,250,0.75); }
-  body.has-transcript .waveform { opacity: 0.25; }
 
   /* ── Transcript overlay — per-letter reveal ────────────────────────────── */
+  /* A floating caption above the bead (outside .shell, no pill behind it), so
+     the bead itself never grows to carry text. Hidden while a panel is open. */
   .transcript {
     position: absolute;
-    left: 38px;
-    right: 150px;
-    top: 50%;
-    transform: translateY(-50%);
+    left: 40px;
+    right: 40px;
+    bottom: 40px;
+    text-align: center;
     pointer-events: none;
     font-size: 12.5px;
     /* Fixed, so enlarging the spoken word can't grow the line box and shift
@@ -404,10 +422,11 @@
     overflow: hidden;
     opacity: 0;
     transition: opacity 0.35s ease;
-    text-shadow: 0 1px 8px rgba(0,0,0,0.4);
+    text-shadow: 0 0 6px rgba(0,0,0,0.85), 0 1px 12px rgba(0,0,0,0.7);
     z-index: 2;
   }
   .transcript.visible { opacity: 1; }
+  body.carousel-open .transcript, body.setup-open .transcript { opacity: 0; }
   /* The text rides on its own track so a line longer than the pill can slide
      right-to-left and be read through, instead of being clipped mid-word. */
   .transcript .track {
@@ -697,6 +716,7 @@
 </style>
 </head>
 <body>
+<div class="transcript" id="transcript"></div>
 <div class="shell" data-tauri-drag-region>
   <div class="boot-sweep"></div>
   <div class="drop-glyph" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -723,7 +743,6 @@
       <span class="ring r2"></span>
     </div>
     <div class="waveform" id="waveform" data-tauri-drag-region></div>
-    <div class="transcript" id="transcript"></div>
     <div class="label" id="label" data-tauri-drag-region></div>
     <div class="badge announce" id="announce-badge" title="">0</div>
     <div class="badge" id="badge">0 agents</div>
@@ -774,15 +793,14 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const shellEl = document.querySelector('.shell')
 let lastPill = null  // [w, h] last applied; null until the first (unanimated) call
 
-// Idle drop: the pill becomes a small glass bead after dropAfterMs unused.
-const DROP_SIZE = 48
-const DROP_HOVER_SIZE = 54
-const DROP_MS = 620        // morph into the drop
-const WAKE_MS = 480        // back to the pill
+// The pill is a tiny glass bead (the "drop") at rest, in EVERY state: it never
+// grows to listen or speak. Only an opened panel (carousel / setup) unfolds it,
+// and it falls back to the bead when closed. Keep DROP_SIZE in sync with BAR_W /
+// BAR_H in lib.rs (native blur + hit area).
+const DROP_SIZE = 28
+const DROP_HOVER_SIZE = 32
 const DROP_HOVER_MS = 260  // swell on hover
-let dropped = false
-let dropAfterMs = 180000   // settings drop_after_secs * 1000; 0 = never
-let dropTimer = null
+let dropped = true         // derived from the panels, see bodyClasses()
 
 // ── State machine ─────────────────────────────────────────────────────────────
 let state = 'idle'
@@ -881,6 +899,7 @@ document.querySelector('.shell').addEventListener('transitionend', (e) => {
 })
 
 function bodyClasses() {
+  dropped = !carouselOpen && !setupOpen
   updatePanels()
   document.body.className = state
     + (dropped ? ' dropped' : '')
@@ -888,6 +907,7 @@ function bodyClasses() {
     + (carouselOpen ? ' carousel-open' : '')
     + (hovered ? ' hovered' : '')
     + (transcriptEl.classList.contains('visible') ? ' has-transcript' : '')
+    + (pendingAnnouncements > 0 ? ' has-announce' : '')
     + (appearing ? ' appearing' : '')
     + (returning ? ' returning' : '')
 }
@@ -907,8 +927,6 @@ function setState(s) {
   if (s !== state) lastSpeechSignal = Date.now()
   state = s
   syncDuck(s)
-  noteActivity()
-  if (dropped && s !== 'idle' && s !== 'running') wake()
   invoke('ui_state', { code: UI_CODES[s] ?? 0 }).catch(() => {})
   bodyClasses()
   const labels = LABEL_TABLE[uiLang] || LABEL_TABLE.fr
@@ -1524,36 +1542,6 @@ listen('dictation-latched', () => {
 listen('dictation-done', (e) => { finishDictation(e.payload) })
 
 
-// ── Idle drop ─────────────────────────────────────────────────────────────────
-// Any use of Vox re-arms the timer; when it fires on a quiet pill we morph.
-function noteActivity() {
-  clearTimeout(dropTimer)
-  dropTimer = null
-  if (dropAfterMs <= 0) return
-  dropTimer = setTimeout(() => {
-    const quiet = (state === 'idle' || state === 'running') && !hovered
-      && !carouselOpen && !setupOpen && !userDragging
-      && !transcriptEl.classList.contains('visible') && !appearing && !returning
-    if (dropAfterMs > 0 && !dropped && quiet) enterDrop()
-    else noteActivity()
-  }, dropAfterMs)
-}
-
-function enterDrop() {
-  if (dropped) return
-  dropped = true
-  bodyClasses()
-  syncWindow(DROP_MS)
-}
-
-function wake() {
-  if (!dropped) { noteActivity(); return }
-  dropped = false
-  bodyClasses()
-  syncWindow(WAKE_MS)
-  noteActivity()
-}
-
 // ── Pill sizing (settings / carousel / setup) ────────────────────────────────
 // durOverride: set for the drop's own morphs (enter / wake / hover swell).
 function syncWindow(durOverride) {
@@ -1614,8 +1602,6 @@ function buildCarousel(list) {
 function openCarousel() {
   clearTimeout(carouselCloseTimer)
   if (carouselOpen) return
-  noteActivity()
-  if (dropped) wake()
   carouselOpen = true
   bodyClasses()
   syncWindow()
@@ -1624,7 +1610,6 @@ function openCarousel() {
 // Click the pill to show or dismiss the worktree list.
 function toggleCarousel() {
   if (setupOpen) return
-  noteActivity()
   if (carouselOpen) {
     closeCarousel(0)
   } else {
@@ -1637,7 +1622,6 @@ function closeCarousel(delay = 0) {
   carouselCloseTimer = setTimeout(() => {
     if (!carouselOpen) return
     carouselOpen = false
-    noteActivity()
     bodyClasses()
     syncWindow()
   }, delay)
@@ -1682,7 +1666,6 @@ document.addEventListener('pointerdown', (e) => {
   // Never hijack a real control.
   if (e.target?.closest?.('button, select, input, .ws-card, .setup-chip')) return
   if (!e.target?.closest?.('[data-tauri-drag-region]')) return
-  noteActivity()
   dragState = { x: e.screenX, y: e.screenY, dx: 0, dy: 0, moved: 0, id: e.pointerId }
   userDragging = true
   try { e.target.setPointerCapture(e.pointerId) } catch {}
@@ -1707,8 +1690,7 @@ function endDrag(e) {
   userDragging = false
   // A press that didn't travel is a click, not a drag: that's the gesture for
   // showing the worktree list.
-  // On the drop, a click wakes it instead.
-  if (moved < 4) { if (dropped) wake(); else toggleCarousel() }
+  if (moved < 4) toggleCarousel()
 }
 document.addEventListener('pointerup', endDrag)
 document.addEventListener('pointercancel', endDrag)
@@ -1719,20 +1701,17 @@ listen('pill-hover', (e) => {
   if (e.payload) {
     userDragging = false  // native drag swallows mouseup — reset here
     clearTimeout(hoverOutTimer)
-    noteActivity()
     if (hovered) return
     hovered = true
     bodyClasses()
     syncWindow(dropped ? DROP_HOVER_MS : undefined)
     return
   }
-  noteActivity()
   if (userDragging) return
   // Small grace period so edge-crossing doesn't flicker
   clearTimeout(hoverOutTimer)
   hoverOutTimer = setTimeout(() => {
     hovered = false
-    noteActivity()
     bodyClasses()
     syncWindow(dropped ? DROP_HOVER_MS : undefined)
   }, 140)
@@ -1797,8 +1776,6 @@ function renderSetupI18n() {
 let lastProbe = null
 
 function openSetup() {
-  noteActivity()
-  dropped = false
   carouselOpen = false
   setupOpen = true
   bodyClasses()
@@ -1808,7 +1785,6 @@ function openSetup() {
 function closeSetup() {
   if (!setupOpen) return
   setupOpen = false
-  noteActivity()
   bodyClasses()
   syncWindow()
 }
@@ -1859,7 +1835,7 @@ setupBtn.addEventListener('click', () => {
 })
 
 // ── Live settings (from the Settings window) ─────────────────────────────────
-// What the pill itself acts on: UI language, dictation key, tint, idle drop.
+// What the pill itself acts on: UI language, dictation key, tint.
 let curSettings = {}
 
 function applyTransparency(t) {
@@ -1870,9 +1846,6 @@ function applyTransparency(t) {
 
 function applyVisualSettings(s) {
   applyTransparency(Number.isFinite(s.glass_transparency) ? s.glass_transparency : 40)
-  const secs = Number.isFinite(s.drop_after_secs) ? s.drop_after_secs : 180
-  dropAfterMs = secs * 1000
-  noteActivity()
 }
 
 function applyUiLang() {
@@ -2105,6 +2078,7 @@ listen('announce-start', () => {
 listen('announce-pending', (e) => {
   pendingAnnouncements = e.payload.count || 0
   updateAnnounceBadge()
+  bodyClasses()
 })
 
 listen('announce-done', () => { updateAnnounceBadge() })
