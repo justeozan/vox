@@ -2343,7 +2343,7 @@ mod tests {
 
     #[test]
     fn resting_pill_is_a_small_circle() {
-        assert!(BAR_W <= 32.0 && BAR_H <= 32.0);
+        const { assert!(BAR_W <= 32.0 && BAR_H <= 32.0) };
         assert_eq!(BAR_W, BAR_H);
         assert_eq!(radius_for(BAR_H), BAR_H / 2.0);
         assert_eq!(PILL_BASE.w, BAR_W);
