@@ -103,6 +103,10 @@ pub struct Settings {
     /// from the tint above.
     #[serde(default = "default_glass_blur")]
     pub glass_blur: u8,
+    /// Native pill background: "liquid" (Liquid Glass, macOS 26+) or "frosted"
+    /// (classic frosted blur).
+    #[serde(default = "default_glass_style")]
+    pub glass_style: String,
     /// Idle seconds before the pill folds into the water drop. 0 = never.
     #[serde(default = "default_drop_after_secs")]
     pub drop_after_secs: u64,
@@ -125,6 +129,19 @@ fn parse_glass_blur(v: &Value) -> u8 {
         .and_then(|v| v.as_u64())
         .map(|n| n.min(100) as u8)
         .unwrap_or_else(default_glass_blur)
+}
+const GLASS_STYLES: [&str; 2] = ["liquid", "frosted"];
+fn default_glass_style() -> String {
+    "liquid".into()
+}
+/// Glass style read from a settings object: missing (old settings.json) or
+/// unknown → default.
+fn parse_glass_style(v: &Value) -> String {
+    v.get("glass_style")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_lowercase())
+        .filter(|s| GLASS_STYLES.contains(&s.as_str()))
+        .unwrap_or_else(default_glass_style)
 }
 fn default_drop_after_secs() -> u64 {
     180
@@ -197,6 +214,7 @@ impl Default for Settings {
             hermes_voice: true,
             glass_transparency: default_glass_transparency(),
             glass_blur: default_glass_blur(),
+            glass_style: default_glass_style(),
             drop_after_secs: default_drop_after_secs(),
         }
     }
@@ -379,6 +397,7 @@ fn load_settings() -> Settings {
         .map(|n| n.min(100) as u8)
         .unwrap_or_else(default_glass_transparency);
     let glass_blur = parse_glass_blur(&persisted);
+    let glass_style = parse_glass_style(&persisted);
     let hermes_voice = persisted
         .get("hermes_voice")
         .and_then(|v| v.as_bool())
@@ -401,6 +420,7 @@ fn load_settings() -> Settings {
         hermes_voice,
         glass_transparency,
         glass_blur,
+        glass_style,
         drop_after_secs,
     }
 }
@@ -679,8 +699,19 @@ static PILL_BASE: PillRect = PillRect { x: (ENV_W - BAR_W) / 2.0, y: 0.0, w: BAR
 /// setCornerRadius:. Only ever dereferenced on the main thread.
 #[cfg(target_os = "macos")]
 static PILL_BG_VIEW: AtomicUsize = AtomicUsize::new(0);
-/// True when PILL_BG_VIEW is Liquid Glass.
+/// The frosted (NSVisualEffectView) and Liquid Glass (NSGlassEffectView,
+/// macOS 26+) views; exactly one is visible and mirrored in PILL_BG_VIEW.
+#[cfg(target_os = "macos")]
+static FROSTED_VIEW: AtomicUsize = AtomicUsize::new(0);
+#[cfg(target_os = "macos")]
+static GLASS_VIEW: AtomicUsize = AtomicUsize::new(0);
+/// True when NSGlassEffectView exists on this macOS (Liquid Glass available).
 static LIQUID_GLASS: AtomicBool = AtomicBool::new(false);
+/// True when the visible background is Liquid Glass (the effective style).
+static LIQUID_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Last blur applied, so a style switch can re-apply it to the new view.
+#[cfg(target_os = "macos")]
+static BLUR_NOW: AtomicU8 = AtomicU8::new(100);
 /// Last radius pushed to the native view (f64 bits), to skip no-op sets.
 #[cfg(target_os = "macos")]
 static PILL_RADIUS_NOW: AtomicU64 = AtomicU64::new(0);
@@ -780,6 +811,52 @@ fn apply_glass_style(app: &AppHandle, transparency: u8) {
     let _ = (app, transparency);
 }
 
+/// Switch the pill background between Liquid Glass and frosted, live.
+fn apply_glass_style_kind(app: &AppHandle, kind: String) {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.run_on_main_thread(move || unsafe { set_glass_style_kind(&kind) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, kind);
+}
+
+/// Main thread only. Shows the chosen view, hides the other, and copies the
+/// current frame + radius over (the pill animation only drives PILL_BG_VIEW, so
+/// the hidden one has a stale rect). "liquid" falls back to frosted when
+/// NSGlassEffectView is missing.
+#[cfg(target_os = "macos")]
+unsafe fn set_glass_style_kind(kind: &str) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let frosted = FROSTED_VIEW.load(Ordering::SeqCst) as *mut AnyObject;
+    let glass = GLASS_VIEW.load(Ordering::SeqCst) as *mut AnyObject;
+    let liquid = kind == "liquid" && !glass.is_null();
+    let (target, other) = if liquid { (glass, frosted) } else { (frosted, glass) };
+    if target.is_null() {
+        return;
+    }
+    let cur = PILL_BG_VIEW.load(Ordering::SeqCst) as *mut AnyObject;
+    if !cur.is_null() && cur != target {
+        let frame: objc2_foundation::NSRect = msg_send![cur, frame];
+        let _: () = msg_send![target, setFrame: frame];
+    }
+    let r = f64::from_bits(PILL_RADIUS_NOW.load(Ordering::SeqCst));
+    if r > 0.0 {
+        let _: () = msg_send![target, setCornerRadius: r];
+    }
+    let _: () = msg_send![target, setHidden: false];
+    if !other.is_null() {
+        let _: () = msg_send![other, setHidden: true];
+    }
+    PILL_BG_VIEW.store(target as usize, Ordering::SeqCst);
+    LIQUID_ACTIVE.store(liquid, Ordering::SeqCst);
+    // PILL_BG_VIEW changed: re-apply blur and the Liquid Glass "clear" style.
+    let b = BLUR_NOW.load(Ordering::SeqCst);
+    set_glass_blur(b);
+    set_glass_style(0);
+}
+
 /// Blur strength = opacity of the native blur view, independent from the CSS tint.
 fn apply_glass_blur(app: &AppHandle, blur: u8) {
     #[cfg(target_os = "macos")]
@@ -794,6 +871,7 @@ fn apply_glass_blur(app: &AppHandle, blur: u8) {
 unsafe fn set_glass_blur(blur: u8) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
+    BLUR_NOW.store(blur, Ordering::SeqCst);
     let view = PILL_BG_VIEW.load(Ordering::SeqCst) as *mut AnyObject;
     if view.is_null() {
         return;
@@ -805,7 +883,7 @@ unsafe fn set_glass_blur(blur: u8) {
 unsafe fn set_glass_style(transparency: u8) {
     use objc2::msg_send;
     use objc2::runtime::{AnyObject, Sel};
-    if !LIQUID_GLASS.load(Ordering::SeqCst) {
+    if !LIQUID_ACTIVE.load(Ordering::SeqCst) {
         return;
     }
     let view = PILL_BG_VIEW.load(Ordering::SeqCst) as *mut AnyObject;
@@ -829,7 +907,10 @@ fn hermes_info() -> Value {
 
 #[tauri::command]
 fn glass_info() -> Value {
-    json!({ "liquid_glass": LIQUID_GLASS.load(Ordering::SeqCst) })
+    json!({
+        "liquid_glass": LIQUID_GLASS.load(Ordering::SeqCst),
+        "glass_style": if LIQUID_ACTIVE.load(Ordering::SeqCst) { "liquid" } else { "frosted" },
+    })
 }
 
 fn position_bottom_center(window: &WebviewWindow) {
@@ -1013,6 +1094,10 @@ async fn set_settings(
             if next.get("glass_blur").and_then(|v| v.as_u64()).is_some() {
                 settings.glass_blur = parse_glass_blur(&next);
                 apply_glass_blur(&app, settings.glass_blur);
+            }
+            if next.get("glass_style").is_some() {
+                settings.glass_style = parse_glass_style(&next);
+                apply_glass_style_kind(&app, settings.glass_style.clone());
             }
             if let Some(n) = next.get("drop_after_secs").and_then(|v| v.as_u64()) {
                 settings.drop_after_secs = n.min(24 * 3600);
@@ -2063,6 +2148,7 @@ pub fn run() {
                             // (private setCornerRadius:, set by window-vibrancy)
                             // scales with the frame, so it stays pill-shaped.
                             PILL_BG_VIEW.store(*v as usize, Ordering::SeqCst);
+                            FROSTED_VIEW.store(*v as usize, Ordering::SeqCst);
                             let _: () = msg_send![*v, setAutoresizingMask: 0usize];
                             let base = objc2_foundation::NSRect::new(
                                 objc2_foundation::NSPoint::new(PILL_BASE.x, PILL_BASE.y),
@@ -2121,19 +2207,14 @@ pub fn run() {
                                 positioned: -1isize,
                                 relativeTo: webview
                             ];
-                            let old = PILL_BG_VIEW.swap(glass as usize, Ordering::SeqCst) as *mut AnyObject;
-                            if !old.is_null() {
-                                let _: () = msg_send![old, setHidden: true];
-                            }
+                            GLASS_VIEW.store(glass as usize, Ordering::SeqCst);
                             LIQUID_GLASS.store(true, Ordering::SeqCst);
-                            let (t, b) = {
-                                let st = app.state::<Arc<AppState>>();
-                                let g = st.settings.lock().unwrap();
-                                (g.glass_transparency, g.glass_blur)
-                            };
-                            set_glass_style(t);
-                            set_glass_blur(b);
-                            println!("[vox] pill background: Liquid Glass (NSGlassEffectView)");
+                            // Both views exist; show the saved style (the
+                            // other is hidden), with the saved blur.
+                            let kind = app.state::<Arc<AppState>>().settings.lock().unwrap().glass_style.clone();
+                            PILL_RADIUS_NOW.store(PILL_RADIUS.to_bits(), Ordering::SeqCst);
+                            set_glass_style_kind(&kind);
+                            println!("[vox] pill background: {kind} (NSGlassEffectView available)");
                         }
                     }
                     PILL_RADIUS_NOW.store(PILL_RADIUS.to_bits(), Ordering::SeqCst);
@@ -2372,6 +2453,29 @@ mod tests {
         assert_eq!(blur_alpha(250), 1.0);
         let v = serde_json::to_value(&s).unwrap();
         assert!(v.get("glass_blur").is_some() && v.get("glass_transparency").is_some());
+    }
+
+    #[test]
+    fn glass_style_defaults_to_liquid_and_round_trips() {
+        assert_eq!(Settings::default().glass_style, "liquid");
+        let v = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(v.get("glass_style"), Some(&json!("liquid")));
+        // Old settings.json without the key deserializes to the default.
+        let old: Settings = serde_json::from_value(json!({})).unwrap_or_default();
+        assert_eq!(old.glass_style, "liquid");
+        let mut s = Settings::default();
+        s.glass_style = "frosted".into();
+        let back: Settings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+        assert_eq!(back.glass_style, "frosted");
+    }
+
+    #[test]
+    fn glass_style_parsing_rejects_unknown_values() {
+        assert_eq!(parse_glass_style(&json!({"glass_blur": 3})), "liquid");
+        assert_eq!(parse_glass_style(&json!({"glass_style": "frosted"})), "frosted");
+        assert_eq!(parse_glass_style(&json!({"glass_style": "Liquid"})), "liquid");
+        assert_eq!(parse_glass_style(&json!({"glass_style": "neon"})), "liquid");
+        assert_eq!(parse_glass_style(&json!({"glass_style": 4})), "liquid");
     }
 
     #[test]

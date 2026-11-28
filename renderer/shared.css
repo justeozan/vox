@@ -250,6 +250,7 @@
   }
   .segment button:hover { color: rgba(255,255,255,0.85); }
   .segment button:active { transform: scale(0.92); }
+  .segment button:disabled { opacity: 0.35; pointer-events: none; }
   .segment button.on {
     background: rgba(167,139,250,0.22);
     color: #d9ceff;

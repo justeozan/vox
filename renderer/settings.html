@@ -207,13 +207,23 @@
       <div class="setting-group">
         <div class="group-title" id="grp-app-title">Application</div>
         <div class="setting-row">
-          <div class="setting-label"><span id="lbl-glass">Transparence</span><span class="setting-tag" id="glass-tag" style="display:none">Liquid Glass</span></div>
+          <div class="setting-label"><span id="lbl-glass">Transparence</span></div>
           <div class="row-ctl">
             <div class="range-wrap">
               <input type="range" id="glass-range" min="0" max="100" step="5" value="40">
               <div class="setting-value range-value" id="glass-value">40 %</div>
             </div>
             <button class="reset-btn" data-reset="glass_transparency">↺</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label" id="lbl-glass-style">Style du verre</div>
+          <div class="row-ctl">
+            <div class="segment" id="glass-style-segment">
+              <button data-glass-style="liquid" id="glass-style-liquid">LIQUID GLASS</button>
+              <button data-glass-style="frosted" id="glass-style-frosted">VERRE DÉPOLI</button>
+            </div>
+            <button class="reset-btn" data-reset="glass_style">↺</button>
           </div>
         </div>
         <div class="setting-row">
@@ -327,7 +337,8 @@ const glassRange = document.getElementById('glass-range')
 const glassValue = document.getElementById('glass-value')
 const blurRange = document.getElementById('blur-range')
 const blurValue = document.getElementById('blur-value')
-const glassTag = document.getElementById('glass-tag')
+const glassStyleSegment = document.getElementById('glass-style-segment')
+let liquidAvailable = false
 const providerSelect = document.getElementById('provider-select')
 const PROVIDERS = ['ollama', 'claude-cli', 'codex-cli', 'anthropic', 'openai']
 const PROVIDER_LABEL = {
@@ -467,6 +478,11 @@ function applyVisualSettings(s) {
   applyTransparency(t)
   renderGlassValue(t)
   renderBlurValue(Number.isFinite(s.glass_blur) ? s.glass_blur : 100)
+  // Liquid Glass needs macOS 26+: without it the pill is always frosted.
+  const style = s.glass_style === 'frosted' || !liquidAvailable ? 'frosted' : 'liquid'
+  for (const b of glassStyleSegment.querySelectorAll('button')) {
+    b.classList.toggle('on', b.dataset.glassStyle === style)
+  }
   const secs = Number.isFinite(s.drop_after_secs) ? s.drop_after_secs : 180
   for (const b of dropSegment.querySelectorAll('button')) {
     b.classList.toggle('on', Number(b.dataset.drop) === secs)
@@ -488,6 +504,10 @@ function applyUiLang() {
   backendSegment.title = labels.backendHint
   document.getElementById('lbl-glass').textContent = labels.glass
   document.getElementById('lbl-blur').textContent = labels.blur
+  document.getElementById('lbl-glass-style').textContent = labels.glassStyle
+  document.getElementById('glass-style-liquid').textContent = labels.glassLiquid
+  document.getElementById('glass-style-frosted').textContent = labels.glassFrosted
+  document.getElementById('glass-style-liquid').title = liquidAvailable ? '' : labels.glassLiquidNA
   document.getElementById('lbl-drop').textContent = labels.drop
   const neverBtn = dropSegment.querySelector('button[data-drop="0"]')
   if (neverBtn) neverBtn.textContent = labels.dropNever
@@ -840,6 +860,13 @@ blurRange.addEventListener('input', () => {
   blurSaveTimer = setTimeout(() => saveSettings({ glass_blur: n }), 150)
 })
 
+glassStyleSegment.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-glass-style]')
+  if (!btn || btn.disabled) return
+  for (const b of glassStyleSegment.querySelectorAll('button')) b.classList.toggle('on', b === btn)
+  saveSettings({ glass_style: btn.dataset.glassStyle })
+})
+
 dropSegment.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-drop]')
   if (!btn) return
@@ -918,9 +945,12 @@ async function init() {
   uiLang = curSettings.language || 'fr'
   applyUiLang()
   applyVisualSettings(curSettings)
-  invoke('glass_info').then((g) => {
-    glassTag.style.display = g && g.liquid_glass ? '' : 'none'
-  }).catch(() => { glassTag.style.display = 'none' })
+  invoke('glass_info').then((g) => { liquidAvailable = !!(g && g.liquid_glass) }).catch(() => {})
+    .finally(() => {
+      document.getElementById('glass-style-liquid').disabled = !liquidAvailable
+      applyVisualSettings(curSettings)
+      applyUiLang()
+    })
   invoke('get_version').then((v) => { setText('app-version', 'v' + v) }).catch(() => {})
   invoke('settings_defaults').then((d) => { defaultSettings = d || {}; refreshResets() })
     .catch((err) => console.warn('[vox] settings_defaults failed:', err))
