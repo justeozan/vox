@@ -217,6 +217,16 @@
           </div>
         </div>
         <div class="setting-row">
+          <div class="setting-label"><span id="lbl-blur">Flou</span></div>
+          <div class="row-ctl">
+            <div class="range-wrap">
+              <input type="range" id="blur-range" min="0" max="100" step="5" value="100">
+              <div class="setting-value range-value" id="blur-value">100 %</div>
+            </div>
+            <button class="reset-btn" data-reset="glass_blur">↺</button>
+          </div>
+        </div>
+        <div class="setting-row">
           <div class="setting-label-col">
             <div class="setting-label" id="lbl-licence">Licence Evey</div>
             <div class="setting-hint" id="licence-hint"></div>
@@ -302,6 +312,8 @@ const hermesRow = document.getElementById('hermes-row')
 const hermesSegment = document.getElementById('hermes-segment')
 const glassRange = document.getElementById('glass-range')
 const glassValue = document.getElementById('glass-value')
+const blurRange = document.getElementById('blur-range')
+const blurValue = document.getElementById('blur-value')
 const glassTag = document.getElementById('glass-tag')
 const providerSelect = document.getElementById('provider-select')
 const PROVIDERS = ['ollama', 'claude-cli', 'codex-cli', 'anthropic', 'openai']
@@ -430,11 +442,18 @@ function renderGlassValue(t) {
   glassValue.textContent = t + ' %'
 }
 
+function renderBlurValue(b) {
+  blurRange.value = b
+  blurRange.style.setProperty('--fill', b + '%')
+  blurValue.textContent = b + ' %'
+}
+
 // Apply the settings the renderer itself acts on (Init + each settings open).
 function applyVisualSettings(s) {
   const t = Number.isFinite(s.glass_transparency) ? s.glass_transparency : 40
   applyTransparency(t)
   renderGlassValue(t)
+  renderBlurValue(Number.isFinite(s.glass_blur) ? s.glass_blur : 100)
 }
 
 function applyUiLang() {
@@ -451,6 +470,7 @@ function applyUiLang() {
   hermesSegment.title = labels.hermesHint
   backendSegment.title = labels.backendHint
   document.getElementById('lbl-glass').textContent = labels.glass
+  document.getElementById('lbl-blur').textContent = labels.blur
   document.getElementById('lbl-tts-engine').textContent = labels.ttsEngine
   renderEngineOptions()
   renderDictationI18n()
@@ -788,6 +808,16 @@ glassRange.addEventListener('input', () => {
   glassSaveTimer = setTimeout(() => {
     saveSettings({ glass_transparency: n })
   }, 150)
+})
+
+// Blur strength: live label, persisted once the thumb settles. The native blur
+// is applied by the backend, so there is no local preview.
+let blurSaveTimer = null
+blurRange.addEventListener('input', () => {
+  const n = Number(blurRange.value)
+  renderBlurValue(n)
+  clearTimeout(blurSaveTimer)
+  blurSaveTimer = setTimeout(() => saveSettings({ glass_blur: n }), 150)
 })
 
 langSegment.addEventListener('click', (e) => {

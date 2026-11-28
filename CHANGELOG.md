@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-11-28
+
 ### Changed
 - **The pill is now a tiny, permanent water drop.** A 28 px glass bead at all
   times, even while listening, thinking or speaking: state is read from the

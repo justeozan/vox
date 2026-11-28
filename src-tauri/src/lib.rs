@@ -99,10 +99,29 @@ pub struct Settings {
     /// Drives the CSS tint and, on macOS 26+, the Liquid Glass style.
     #[serde(default = "default_glass_transparency")]
     pub glass_transparency: u8,
+    /// Native background blur strength, 0 (no blur) ..= 100 (full). Independent
+    /// from the tint above.
+    #[serde(default = "default_glass_blur")]
+    pub glass_blur: u8,
 }
 
 fn default_glass_transparency() -> u8 {
     40
+}
+fn default_glass_blur() -> u8 {
+    100
+}
+/// Opacity of the native blur view for a 0..=100 blur setting.
+fn blur_alpha(blur: u8) -> f64 {
+    f64::from(blur.min(100)) / 100.0
+}
+/// Blur read from a settings object: missing (old settings.json) → default,
+/// out of range → clamped to 100.
+fn parse_glass_blur(v: &Value) -> u8 {
+    v.get("glass_blur")
+        .and_then(|v| v.as_u64())
+        .map(|n| n.min(100) as u8)
+        .unwrap_or_else(default_glass_blur)
 }
 
 fn default_true() -> bool {
@@ -171,6 +190,7 @@ impl Default for Settings {
             backend: default_backend(),
             hermes_voice: true,
             glass_transparency: default_glass_transparency(),
+            glass_blur: default_glass_blur(),
         }
     }
 }
@@ -351,6 +371,7 @@ fn load_settings() -> Settings {
         .and_then(|v| v.as_u64())
         .map(|n| n.min(100) as u8)
         .unwrap_or_else(default_glass_transparency);
+    let glass_blur = parse_glass_blur(&persisted);
     let hermes_voice = persisted
         .get("hermes_voice")
         .and_then(|v| v.as_bool())
@@ -368,6 +389,7 @@ fn load_settings() -> Settings {
         backend,
         hermes_voice,
         glass_transparency,
+        glass_blur,
     }
 }
 
@@ -746,6 +768,27 @@ fn apply_glass_style(app: &AppHandle, transparency: u8) {
     let _ = (app, transparency);
 }
 
+/// Blur strength = opacity of the native blur view, independent from the CSS tint.
+fn apply_glass_blur(app: &AppHandle, blur: u8) {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.run_on_main_thread(move || unsafe { set_glass_blur(blur) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, blur);
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn set_glass_blur(blur: u8) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    let view = PILL_BG_VIEW.load(Ordering::SeqCst) as *mut AnyObject;
+    if view.is_null() {
+        return;
+    }
+    let _: () = msg_send![view, setAlphaValue: blur_alpha(blur)];
+}
+
 #[cfg(target_os = "macos")]
 unsafe fn set_glass_style(transparency: u8) {
     use objc2::msg_send;
@@ -954,6 +997,10 @@ async fn set_settings(
             if let Some(t) = next.get("glass_transparency").and_then(|v| v.as_u64()) {
                 settings.glass_transparency = t.min(100) as u8;
                 apply_glass_style(&app, settings.glass_transparency);
+            }
+            if next.get("glass_blur").and_then(|v| v.as_u64()).is_some() {
+                settings.glass_blur = parse_glass_blur(&next);
+                apply_glass_blur(&app, settings.glass_blur);
             }
             if let Some(e) = next.get("tts_engine").and_then(|v| v.as_str()) {
                 let e = e.to_lowercase();
@@ -2007,6 +2054,9 @@ pub fn run() {
                                 objc2_foundation::NSSize::new(PILL_BASE.w, PILL_BASE.h),
                             );
                             let _: () = msg_send![*v, setFrame: base];
+                            // Saved blur strength, also on the pre-macOS 26 path.
+                            let b = app.state::<Arc<AppState>>().settings.lock().unwrap().glass_blur;
+                            set_glass_blur(b);
                         }
                         if name.contains("WebView") {
                             // Re-adding an attached subview moves it to the top
@@ -2061,8 +2111,13 @@ pub fn run() {
                                 let _: () = msg_send![old, setHidden: true];
                             }
                             LIQUID_GLASS.store(true, Ordering::SeqCst);
-                            let t = app.state::<Arc<AppState>>().settings.lock().unwrap().glass_transparency;
+                            let (t, b) = {
+                                let st = app.state::<Arc<AppState>>();
+                                let g = st.settings.lock().unwrap();
+                                (g.glass_transparency, g.glass_blur)
+                            };
                             set_glass_style(t);
+                            set_glass_blur(b);
                             println!("[vox] pill background: Liquid Glass (NSGlassEffectView)");
                         }
                     }
@@ -2316,6 +2371,27 @@ mod tests {
         assert_eq!(default_stt_model_for(true), "parakeet-v3");
         assert_eq!(default_stt_model_for(false), "whisper-small");
         assert!(setup::STT_MODELS.iter().any(|(id, _, _)| *id == default_stt_model()));
+    }
+
+    #[test]
+    fn blur_is_independent_from_tint() {
+        let s = Settings::default();
+        assert_eq!(s.glass_blur, 100);
+        assert_eq!(blur_alpha(0), 0.0);
+        assert_eq!(blur_alpha(50), 0.5);
+        assert_eq!(blur_alpha(250), 1.0);
+        let v = serde_json::to_value(&s).unwrap();
+        assert!(v.get("glass_blur").is_some() && v.get("glass_transparency").is_some());
+    }
+
+    #[test]
+    fn glass_blur_parsing_handles_legacy_and_out_of_range() {
+        // Old settings.json without the key → default (full blur).
+        assert_eq!(parse_glass_blur(&json!({"glass_transparency": 10})), 100);
+        assert_eq!(parse_glass_blur(&json!({"glass_blur": 0})), 0);
+        assert_eq!(parse_glass_blur(&json!({"glass_blur": 35})), 35);
+        assert_eq!(parse_glass_blur(&json!({"glass_blur": 900})), 100);
+        assert_eq!(parse_glass_blur(&json!({"glass_blur": "x"})), 100);
     }
 
     #[test]
