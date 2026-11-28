@@ -44,8 +44,8 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-pub const BAR_W: f64 = 240.0;
-pub const BAR_H: f64 = 40.0;
+pub const BAR_W: f64 = 28.0;
+pub const BAR_H: f64 = 28.0;
 const PILL_RADIUS: f64 = 28.0;
 /// NSPopUpMenuWindowLevel. See the setLevel call in `setup` for why not 25.
 #[cfg(target_os = "macos")]
@@ -107,9 +107,6 @@ pub struct Settings {
     /// (classic frosted blur).
     #[serde(default = "default_glass_style")]
     pub glass_style: String,
-    /// Idle seconds before the pill folds into the water drop. 0 = never.
-    #[serde(default = "default_drop_after_secs")]
-    pub drop_after_secs: u64,
 }
 
 fn default_glass_transparency() -> u8 {
@@ -142,9 +139,6 @@ fn parse_glass_style(v: &Value) -> String {
         .map(|s| s.to_lowercase())
         .filter(|s| GLASS_STYLES.contains(&s.as_str()))
         .unwrap_or_else(default_glass_style)
-}
-fn default_drop_after_secs() -> u64 {
-    180
 }
 
 fn default_true() -> bool {
@@ -215,7 +209,6 @@ impl Default for Settings {
             glass_transparency: default_glass_transparency(),
             glass_blur: default_glass_blur(),
             glass_style: default_glass_style(),
-            drop_after_secs: default_drop_after_secs(),
         }
     }
 }
@@ -402,10 +395,6 @@ fn load_settings() -> Settings {
         .get("hermes_voice")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let drop_after_secs = persisted
-        .get("drop_after_secs")
-        .and_then(|v| v.as_u64())
-        .unwrap_or_else(default_drop_after_secs);
     Settings {
         model,
         language,
@@ -421,7 +410,6 @@ fn load_settings() -> Settings {
         glass_transparency,
         glass_blur,
         glass_style,
-        drop_after_secs,
     }
 }
 
@@ -717,7 +705,7 @@ static BLUR_NOW: AtomicU8 = AtomicU8::new(100);
 static PILL_RADIUS_NOW: AtomicU64 = AtomicU64::new(0);
 
 /// A capsule: half the height, capped at the pill's 28pt once panels make it
-/// tall. The water drop (48pt) is therefore a circle.
+/// tall. The resting bead (BAR_W x BAR_H, 28pt) is therefore a circle.
 fn radius_for(h: f64) -> f64 {
     (h / 2.0).min(PILL_RADIUS)
 }
@@ -735,7 +723,7 @@ fn current_hit_rect() -> PillRect {
 /// Main thread only. Keeps the native corner radius a true capsule at every
 /// frame. Not left to Core Animation: the glass view's cornerRadius isn't an
 /// animatable key, and a fixed radius on a shrinking pill reads as a squircle
-/// (or worse, overshoots on the 48pt drop).
+/// (or worse, overshoots on the 28pt bead).
 #[cfg(target_os = "macos")]
 unsafe fn sync_pill_radius() {
     use objc2::msg_send;
@@ -1098,9 +1086,6 @@ async fn set_settings(
             if next.get("glass_style").is_some() {
                 settings.glass_style = parse_glass_style(&next);
                 apply_glass_style_kind(&app, settings.glass_style.clone());
-            }
-            if let Some(n) = next.get("drop_after_secs").and_then(|v| v.as_u64()) {
-                settings.drop_after_secs = n.min(24 * 3600);
             }
             if let Some(e) = next.get("tts_engine").and_then(|v| v.as_str()) {
                 let e = e.to_lowercase();
@@ -2020,7 +2005,7 @@ pub fn run() {
                 &window,
                 window_vibrancy::NSVisualEffectMaterial::HudWindow,
                 Some(window_vibrancy::NSVisualEffectState::Active),
-                Some(PILL_RADIUS),
+                Some(radius_for(BAR_H)),
             )
             .expect("apply_vibrancy failed");
 
@@ -2186,7 +2171,7 @@ pub fn run() {
                         let glass: *mut AnyObject = msg_send![glass, initWithFrame: base];
                         if !glass.is_null() {
                             let _: () = msg_send![glass, setAutoresizingMask: 0usize];
-                            let _: () = msg_send![glass, setCornerRadius: PILL_RADIUS];
+                            let _: () = msg_send![glass, setCornerRadius: radius_for(BAR_H)];
                             // Adaptive appearance OFF. By default (2 = "on")
                             // the glass samples what's behind it and flips to a
                             // white or black wash when the backdrop goes very
@@ -2217,7 +2202,7 @@ pub fn run() {
                             println!("[vox] pill background: {kind} (NSGlassEffectView available)");
                         }
                     }
-                    PILL_RADIUS_NOW.store(PILL_RADIUS.to_bits(), Ordering::SeqCst);
+                    PILL_RADIUS_NOW.store(radius_for(BAR_H).to_bits(), Ordering::SeqCst);
                 }
             }
 
@@ -2436,6 +2421,31 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resting_pill_is_a_small_circle() {
+        const { assert!(BAR_W <= 32.0 && BAR_H <= 32.0) };
+        assert_eq!(BAR_W, BAR_H);
+        assert_eq!(radius_for(BAR_H), BAR_H / 2.0);
+        assert_eq!(PILL_BASE.w, BAR_W);
+        assert_eq!(PILL_BASE.h, BAR_H);
+        // The hit area is exactly the bead, centred: no dead zone around it.
+        assert_eq!(PILL_BASE.x, (ENV_W - BAR_W) / 2.0);
+        assert_eq!(current_hit_rect().w, BAR_W);
+    }
+
+    #[test]
+    fn old_drop_setting_is_ignored_and_not_listed_in_ui() {
+        let mut v = serde_json::to_value(settings_defaults()).unwrap();
+        v["drop_after_secs"] = json!(600);
+        v["glass_transparency"] = json!(70);
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(old.glass_transparency, 70);
+        let html = std::fs::read_to_string("../renderer/settings.html").unwrap();
+        assert!(!html.contains("drop_after_secs"));
+        let main = std::fs::read_to_string("../renderer/index.html").unwrap();
+        assert!(!main.contains("drop_after_secs"));
+    }
 
     #[test]
     fn default_stt_is_the_fast_engine_on_apple_silicon() {

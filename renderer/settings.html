@@ -237,18 +237,6 @@
           </div>
         </div>
         <div class="setting-row">
-          <div class="setting-label" id="lbl-drop">Goutte</div>
-          <div class="row-ctl">
-            <div class="segment" id="drop-segment">
-              <button data-drop="60">1 MIN</button>
-              <button data-drop="180">3 MIN</button>
-              <button data-drop="600">10 MIN</button>
-              <button data-drop="0">JAMAIS</button>
-            </div>
-            <button class="reset-btn" data-reset="drop_after_secs">↺</button>
-          </div>
-        </div>
-        <div class="setting-row">
           <div class="setting-label-col">
             <div class="setting-label" id="lbl-licence">Licence Evey</div>
             <div class="setting-hint" id="licence-hint"></div>
@@ -332,7 +320,6 @@ const agentReplySegment = document.getElementById('agent-reply-segment')
 const backendSegment = document.getElementById('backend-segment')
 const hermesRow = document.getElementById('hermes-row')
 const hermesSegment = document.getElementById('hermes-segment')
-const dropSegment = document.getElementById('drop-segment')
 const glassRange = document.getElementById('glass-range')
 const glassValue = document.getElementById('glass-value')
 const blurRange = document.getElementById('blur-range')
@@ -483,10 +470,6 @@ function applyVisualSettings(s) {
   for (const b of glassStyleSegment.querySelectorAll('button')) {
     b.classList.toggle('on', b.dataset.glassStyle === style)
   }
-  const secs = Number.isFinite(s.drop_after_secs) ? s.drop_after_secs : 180
-  for (const b of dropSegment.querySelectorAll('button')) {
-    b.classList.toggle('on', Number(b.dataset.drop) === secs)
-  }
 }
 
 function applyUiLang() {
@@ -508,9 +491,6 @@ function applyUiLang() {
   document.getElementById('glass-style-liquid').textContent = labels.glassLiquid
   document.getElementById('glass-style-frosted').textContent = labels.glassFrosted
   document.getElementById('glass-style-liquid').title = liquidAvailable ? '' : labels.glassLiquidNA
-  document.getElementById('lbl-drop').textContent = labels.drop
-  const neverBtn = dropSegment.querySelector('button[data-drop="0"]')
-  if (neverBtn) neverBtn.textContent = labels.dropNever
   document.getElementById('lbl-tts-engine').textContent = labels.ttsEngine
   renderEngineOptions()
   renderDictationI18n()
@@ -865,14 +845,6 @@ glassStyleSegment.addEventListener('click', (e) => {
   if (!btn || btn.disabled) return
   for (const b of glassStyleSegment.querySelectorAll('button')) b.classList.toggle('on', b === btn)
   saveSettings({ glass_style: btn.dataset.glassStyle })
-})
-
-dropSegment.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-drop]')
-  if (!btn) return
-  for (const b of dropSegment.querySelectorAll('button')) b.classList.toggle('on', b === btn)
-  const secs = Number(btn.dataset.drop)
-  saveSettings({ drop_after_secs: secs })
 })
 
 langSegment.addEventListener('click', (e) => {
