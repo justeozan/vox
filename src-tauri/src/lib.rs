@@ -2463,8 +2463,10 @@ mod tests {
         // Old settings.json without the key deserializes to the default.
         let old: Settings = serde_json::from_value(json!({})).unwrap_or_default();
         assert_eq!(old.glass_style, "liquid");
-        let mut s = Settings::default();
-        s.glass_style = "frosted".into();
+        let s = Settings {
+            glass_style: "frosted".into(),
+            ..Default::default()
+        };
         let back: Settings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
         assert_eq!(back.glass_style, "frosted");
     }
