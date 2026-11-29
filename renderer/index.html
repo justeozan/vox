@@ -1984,7 +1984,6 @@ listen('speaking-done', () => {
   if (state === 'speaking' || state === 'boot' || state === 'thinking' || state === 'announcing') {
     setState(micStream ? 'active' : (agentCount > 0 ? 'running' : 'idle'))
   }
-  if (carouselOpen) closeCarousel(1400)
   if (transcriptEl.classList.contains('visible')) {
     clearTimeout(transcriptHideTimer)
     // Clear out promptly once the voice stops. Leaving the last sentence up for
@@ -2007,13 +2006,9 @@ listen('play-wav', (e) => {
   lastSpeechSignal = Date.now()
   const src = convertFileSrc(e.payload.path)
   const id = e.payload.id
-  if (e.payload.workspace) {
-    // Sessions serialize on the Rust side, so the recap may start speaking
-    // after another reply's speaking-done already closed the carousel —
-    // reopen it lazily whenever a workspace-tagged sentence plays.
-    if (!carouselOpen && carouselEl.children.length > 0) openCarousel()
-    highlightWorkspace(e.payload.workspace)
-  }
+  // The pill stays a bead while Vox speaks: never open the carousel from here.
+  // If the user opened it themselves, follow the worktree being discussed.
+  if (e.payload.workspace) highlightWorkspace(e.payload.workspace)
   let acked = false
   const finish = () => {
     if (acked) return
@@ -2037,15 +2032,10 @@ listen('play-wav', (e) => {
 })
 
 // Worktree cards for the recap carousel — arrives just before the brief.
-// Only auto-open from a resting/boot state; never yank the UI open while the
-// user is mid-recording or mid-reply (play-wav reopens it lazily anyway).
 listen('workspaces-data', (e) => {
-  // Build only. The watcher refreshes this every 30s, so auto-opening here kept
-  // the worktree list permanently on screen with no way to dismiss it. It opens
-  // for the startup recap (which is about those cards) and otherwise when you
-  // click the pill.
+  // Build only. The carousel never opens by itself (not even for the startup
+  // recap) — the pill stays a bead; click it to see the worktree list.
   buildCarousel(Array.isArray(e.payload) ? e.payload : [])
-  if (state === 'boot') openCarousel()
 })
 
 listen('agent-status', (e) => {
