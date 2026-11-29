@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-11-29
+
 ### Added
 - **Glass style setting.** Settings now let you choose the pill background: Liquid Glass (macOS 26+) or classic frosted glass. It applies immediately and is remembered; Tint and Blur work with both. Without Liquid Glass support the option is disabled.
 
