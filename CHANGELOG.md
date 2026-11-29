@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- **The pill no longer unfolds when Vox speaks.** Speech about a worktree (and
+  the startup recap) used to pop the worktree carousel open; the pill now stays
+  a bead at all times. The carousel only opens when you click the pill, and
+  stays open until you close it.
+
 ## 0.8.0 - 2026-11-29
 
 ### Added
