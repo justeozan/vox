@@ -1,16 +1,25 @@
 name: prepare-release
 
-# Manual: bumps the version everywhere, releases the CHANGELOG's "Unreleased" section,
-# commits to main, tags v<version> and starts the `release` workflow (signed, notarised build
-# and GitHub Release whose notes are that changelog section).
+# Automatic: every push to main whose CI passes is released. The version is picked by
+# `scripts/release.mjs auto` from the CHANGELOG's "Unreleased" section ("### Added" → minor,
+# "### Removed"/BREAKING → major, anything else → patch; before 1.0 a major is a minor). When
+# that section is empty, the commit subjects since the last tag fill it in (conventional
+# prefixes pick the level). Docs/markdown/workflow-only pushes ship nothing.
+# It then bumps every version file, commits to main, tags v<version> and starts the `release`
+# workflow (signed, notarised build and GitHub Release whose notes are that changelog section).
+# Manual runs can force a version.
 # Needs a main branch that github-actions[bot] may push to (or a RELEASE_TOKEN secret, a PAT
 # allowed to bypass protection).
 on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (X.Y.Z, without the v)"
-        required: true
+        description: "Version to release (X.Y.Z, without the v). Empty = computed automatically."
+        required: false
         type: string
 
 permissions:
@@ -21,40 +30,76 @@ concurrency: prepare-release
 
 jobs:
   prepare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
 
+      # Release exactly what CI checked. If main has moved on, the newer push's CI run will
+      # release it (with these commits included).
+      - name: Is this still the tip of main?
+        id: tip
+        env:
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -n "${CI_SHA}" ] && [ "$(git rev-parse HEAD)" != "${CI_SHA}" ]; then
+            echo "::notice::main moved past ${CI_SHA}: the newer push will be released."
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Setup Node
+        if: steps.tip.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Bump, check and test
+      - name: Pick the version and bump
+        id: bump
+        if: steps.tip.outputs.skip != 'true'
         env:
           VERSION: ${{ inputs.version }}
         run: |
           node --test scripts/release.test.mjs
-          node scripts/release.mjs bump "${VERSION}"
-          node scripts/release.mjs check --tag "v${VERSION}"
+          last="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          # Commits that change the app (not only docs, markdown, diagrams or workflows).
+          git log --no-merges --format=%s ${last:+"${last}..HEAD"} -- . \
+            ':(exclude)docs' ':(exclude)diagrams' ':(exclude).github' ':(exclude,glob)**/*.md' \
+            > "${RUNNER_TEMP}/commits.txt"
+          version="$(node scripts/release.mjs auto --commits "${RUNNER_TEMP}/commits.txt" ${VERSION:+--version "${VERSION}"})"
+          if [ -z "${version}" ]; then
+            echo "::notice::Nothing to release since ${last:-the start}."
+            exit 0
+          fi
+          node scripts/release.mjs check --tag "v${version}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Commit, tag and push
+        if: steps.bump.outputs.version != ''
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "chore: release v${VERSION}"
           git tag "v${VERSION}"
-          git push origin main "v${VERSION}"
+          # Atomic: if main moved meanwhile, neither the commit nor the tag lands (the newer
+          # push's run releases instead).
+          git push --atomic origin main "v${VERSION}"
 
-      # A tag pushed with the default token does not trigger other workflows: start it explicitly.
+      # A tag pushed with the default token does not trigger other workflows: start it
+      # explicitly (a RELEASE_TOKEN push already did).
       - name: Start the release build
+        if: steps.bump.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: gh workflow run release.yml --ref "v${VERSION}"
+          VERSION: ${{ steps.bump.outputs.version }}
+          HAS_PAT: ${{ secrets.RELEASE_TOKEN != '' }}
+        run: |
+          [ "${HAS_PAT}" = true ] || gh workflow run release.yml --ref "v${VERSION}"

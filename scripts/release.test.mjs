@@ -4,7 +4,18 @@ import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, bump, checkVersions, extractNotes, readVersions, releaseChangelog } from "./release.mjs";
+import {
+  TARGETS,
+  bump,
+  changelogLevel,
+  checkVersions,
+  commitsLevel,
+  extractNotes,
+  nextVersion,
+  planRelease,
+  readVersions,
+  releaseChangelog,
+} from "./release.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -53,4 +64,39 @@ test("bump refuses an invalid version, an empty or missing Unreleased section", 
 
 test("extractNotes fails for an unknown version", () => {
   assert.throws(() => extractNotes("## 0.1.0\nx\n", "0.2.0"), /no notes/);
+});
+
+test("nextVersion bumps each level, a breaking change stays a minor before 1.0", () => {
+  assert.equal(nextVersion("0.7.0", "patch"), "0.7.1");
+  assert.equal(nextVersion("0.7.3", "minor"), "0.8.0");
+  assert.equal(nextVersion("0.7.3", "major"), "0.8.0");
+  assert.equal(nextVersion("1.2.3", "major"), "2.0.0");
+  assert.equal(nextVersion("1.2.3-beta.1", "patch"), "1.2.4");
+});
+
+test("the changelog headings pick the bump level", () => {
+  assert.equal(changelogLevel("### Fixed\n- a"), "patch");
+  assert.equal(changelogLevel("### Changed\n- a\n### Added\n- b"), "minor");
+  assert.equal(changelogLevel("### Removed\n- a"), "major");
+  assert.equal(changelogLevel("### Changed\n- BREAKING: a"), "major");
+});
+
+test("commit subjects pick the bump level when the changelog is empty", () => {
+  assert.equal(commitsLevel(["fix: a", "chore: b"]), "patch");
+  assert.equal(commitsLevel(["fix: a", "feat(ui): b"]), "minor");
+  assert.equal(commitsLevel(["feat!: a"]), "major");
+});
+
+test("planRelease: changelog first, commits as a fallback, nothing when both are empty", () => {
+  const log = "# Changelog\n\n## Unreleased\n\n### Added\n- thing\n\n## 0.7.0 - d\n\nold\n";
+  assert.equal(planRelease({ current: "0.7.0", changelog: log, subjects: ["fix: x"] }).version, "0.8.0");
+  assert.equal(planRelease({ current: "0.7.0", changelog: log, version: "1.0.0" }).version, "1.0.0");
+
+  const empty = "# Changelog\n\n## Unreleased\n\n## 0.7.0 - d\n\nold\n";
+  assert.equal(planRelease({ current: "0.7.0", changelog: empty }), null);
+  const plan = planRelease({ current: "0.7.0", changelog: empty, subjects: ["fix: Corriger la pill (#40)"] });
+  assert.equal(plan.version, "0.7.1");
+  assert.match(plan.changelog, /## Unreleased\n\n### Changed\n- Corriger la pill \(#40\)\n\n## 0\.7\.0/);
+  // and the result goes through bump's changelog release unchanged
+  assert.match(releaseChangelog(plan.changelog, "0.7.1", "d"), /## 0\.7\.1 - d\n\n### Changed\n- Corriger/);
 });

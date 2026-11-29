@@ -78,19 +78,29 @@ Please **do not** open public issues for security problems — see
 
 ## Releasing
 
-Write user-facing changes under `## Unreleased` in `CHANGELOG.md` as you go. To release:
+Releases are automatic. Write user-facing changes under `## Unreleased` in `CHANGELOG.md` as
+you go; the heading picks the version bump:
 
-1. GitHub → Actions → **prepare-release** → *Run workflow* with the version (`X.Y.Z`).
-   It runs `node scripts/release.mjs bump X.Y.Z`, which syncs `package.json`,
-   `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
-   `Cargo.lock`, and turns `Unreleased` into `## X.Y.Z - date`. It then commits to `main`,
-   tags `vX.Y.Z` and starts the **release** workflow.
+| Unreleased contains | Bump |
+| --- | --- |
+| `### Removed` or `BREAKING` | major (minor before 1.0) |
+| `### Added` | minor |
+| anything else (`### Changed`, `### Fixed`…) | patch |
+
+1. Every push to `main` whose **ci** run passes starts **prepare-release**. It runs
+   `node scripts/release.mjs auto`, which picks the next version, syncs `package.json`,
+   `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `Cargo.lock`,
+   and turns `Unreleased` into `## X.Y.Z - date`. If `Unreleased` is empty, the commit subjects
+   since the last tag become the notes (`feat:` → minor, `!`/`BREAKING` → major, else patch);
+   a push that only touches docs, markdown, diagrams or workflows ships nothing. It then
+   commits `chore: release vX.Y.Z` to `main`, tags `vX.Y.Z` and starts **release**.
 2. **release** checks the version against the tag, builds, signs and notarises the app, and
    publishes the GitHub Release with that changelog section as its notes
    (and the `.dmg` to R2 when configured).
 
-The same can be done locally (`node scripts/release.mjs bump X.Y.Z`, commit, `git tag vX.Y.Z`,
-`git push --tags`). `npm run release:check` verifies the versions agree and
-`npm run test:release` runs the tooling's tests; CI runs both. `prepare-release` needs a `main`
-that `github-actions[bot]` can push to, or a `RELEASE_TOKEN` secret (a PAT allowed to bypass
-protection).
+To force a version, run **prepare-release** by hand (Actions → *Run workflow*) with `X.Y.Z`;
+left empty, it computes one like the automatic run. Locally: `node scripts/release.mjs bump
+X.Y.Z` (or `auto`), commit, `git tag vX.Y.Z`, `git push --tags`. `npm run release:check`
+verifies the versions agree and `npm run test:release` runs the tooling's tests; CI runs both.
+`prepare-release` needs a `main` that `github-actions[bot]` can push to, or a `RELEASE_TOKEN`
+secret (a PAT allowed to bypass protection).
