@@ -6,6 +6,11 @@
 //                                                    sync every version file and turn the
 //                                                    "Unreleased" changelog section into X.Y.Z
 //   node scripts/release.mjs notes <X.Y.Z>          print that version's changelog section
+//   node scripts/release.mjs auto [--commits <file>] [--version X.Y.Z] [--date YYYY-MM-DD]
+//                                                    pick the next version from the changelog
+//                                                    (or the commit subjects in <file> when
+//                                                    "Unreleased" is empty), bump, print it;
+//                                                    prints nothing when there is nothing to ship
 //
 // Process: see "Releasing" in CONTRIBUTING.md.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -69,6 +74,73 @@ export function extractNotes(text, version) {
   return m[2].trim() + "\n";
 }
 
+/** Body of the "## Unreleased" section ("" when empty or missing). */
+export function unreleased(text) {
+  const m = text.match(/^## Unreleased[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m);
+  return m ? m[1].trim() : "";
+}
+
+export const LEVELS = ["patch", "minor", "major"];
+
+/** "### Added" ships a minor, "### Removed" or BREAKING a major, anything else a patch. */
+export function changelogLevel(body) {
+  if (/BREAKING/.test(body) || /^### Removed\b/m.test(body)) return "major";
+  if (/^### Added\b/m.test(body)) return "minor";
+  return "patch";
+}
+
+const CONVENTIONAL = /^(\w+)(\([^)]*\))?(!)?:\s*/;
+
+/** Conventional commits: `feat` is a minor, `!` or BREAKING a major, anything else a patch. */
+export function commitsLevel(subjects) {
+  let level = 0;
+  for (const s of subjects) {
+    const m = s.match(CONVENTIONAL);
+    if ((m && m[3]) || /BREAKING/.test(s)) return "major";
+    if (m && m[1] === "feat") level = 1;
+  }
+  return LEVELS[level];
+}
+
+/** Next version for a bump level. Before 1.0.0 a breaking change is a minor. */
+export function nextVersion(current, level) {
+  const m = current.match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!m) throw new Error(`"${current}" is not a semver version`);
+  let [major, minor, patch] = m.slice(1).map(Number);
+  if (level === "major" && major === 0) level = "minor";
+  if (level === "major") return `${major + 1}.0.0`;
+  if (level === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+/** Fill an empty "Unreleased" section from commit subjects (prefixes like "fix:" dropped). */
+export function fillUnreleased(text, subjects) {
+  const items = subjects.map((s) => s.replace(CONVENTIONAL, "").trim()).filter(Boolean);
+  if (!items.length) return text;
+  const lines = items.map((s) => `- ${s[0].toUpperCase()}${s.slice(1)}`).join("\n");
+  return text.replace(
+    /^## Unreleased[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m,
+    `## Unreleased\n\n### Changed\n${lines}\n\n`,
+  );
+}
+
+/**
+ * Decide the next release: { version, changelog } or null when there is nothing to ship.
+ * The changelog's "Unreleased" section drives the bump; when it is empty the commit subjects
+ * since the last tag fill it in.
+ */
+export function planRelease({ current, changelog, subjects = [], version }) {
+  const body = unreleased(changelog);
+  if (body) {
+    return { version: version ?? nextVersion(current, changelogLevel(body)), changelog };
+  }
+  if (!subjects.length) return null;
+  return {
+    version: version ?? nextVersion(current, commitsLevel(subjects)),
+    changelog: fillUnreleased(changelog, subjects),
+  };
+}
+
 export function bump(version, date, r = root) {
   if (!SEMVER.test(version)) throw new Error(`"${version}" is not a semver version (X.Y.Z)`);
   const changelog = releaseChangelog(read("CHANGELOG.md", r), version, date);
@@ -98,8 +170,23 @@ function main(argv) {
     console.log(`Bumped to ${rest[0]}`);
   } else if (cmd === "notes") {
     process.stdout.write(extractNotes(read("CHANGELOG.md", root), rest[0]));
+  } else if (cmd === "auto") {
+    const file = opt("--commits");
+    const subjects = file
+      ? readFileSync(file, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !/^chore: release v/.test(l))
+      : [];
+    const plan = planRelease({
+      current: readVersions()[0].version,
+      changelog: read("CHANGELOG.md", root),
+      subjects,
+      version: opt("--version") || undefined,
+    });
+    if (!plan) return;
+    writeFileSync(join(root, "CHANGELOG.md"), plan.changelog);
+    bump(plan.version, opt("--date") ?? new Date().toISOString().slice(0, 10));
+    console.log(plan.version);
   } else {
-    throw new Error("usage: release.mjs check [--tag vX.Y.Z] | bump <X.Y.Z> [--date D] | notes <X.Y.Z>");
+    throw new Error("usage: release.mjs check [--tag vX.Y.Z] | bump <X.Y.Z> [--date D] | notes <X.Y.Z> | auto [--commits F] [--version V]");
   }
 }
 
