@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+- **Vox updates itself.** In Settings, "Install 0.x" downloads the new version,
+  checks it (Apple signature from the same developer, notarisation, checksum),
+  replaces the app and reopens it, with no trip to the download page. In the
+  background, Vox checks every 6 hours and installs updates on its own, then
+  relaunches once it is idle (not listening, speaking or running an agent),
+  without replaying the startup recap.
+
 ### Fixed
 - **The pill no longer unfolds when Vox speaks.** Speech about a worktree (and
   the startup recap) used to pop the worktree carousel open; the pill now stays

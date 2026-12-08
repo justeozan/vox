@@ -30,6 +30,25 @@ pub const QWEN_MODEL_ID: &str = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4
 pub fn qwen_python() -> PathBuf {
     home().join(QWEN_VENV_DIR).join("bin/python")
 }
+
+/// Voxtral (Mistral, 4B, CC BY-NC) rides the Qwen venv: same mlx-audio, plus
+/// mistral-common for its tekken tokenizer.
+const VOXTRAL_PIP_DEPS: &[&str] = &["mlx-audio>=0.6.8", "mistral-common[audio]", "soundfile", "num2words"];
+pub const VOXTRAL_MODEL_ID: &str = "mlx-community/Voxtral-4B-TTS-2603-mlx-4bit";
+
+/// Kyutai TTS 1.6B (en/fr) runs on moshi-mlx, which pins its own mlx — so it
+/// gets its own venv rather than fighting mlx-audio's.
+pub const KYUTAI_VENV_DIR: &str = ".vox/venv-kyutai";
+const KYUTAI_PIP_DEPS: &[&str] = &["moshi_mlx>=0.3.0", "soundfile", "num2words"];
+pub const KYUTAI_MODEL_ID: &str = "kyutai/tts-1.6b-en_fr";
+
+fn hf_cached(model_id: &str) -> bool {
+    home()
+        .join(".vox/hf/hub")
+        .join(format!("models--{}", model_id.replace('/', "--")))
+        .join("snapshots")
+        .exists()
+}
 const PIP_DEPS: &[&str] = &["parakeet-mlx", "numpy", "soundfile", "kokoro", "piper-tts", "num2words"];
 const PIPER_BASE: &str = "fr_FR-siwis-medium";
 const PIPER_URL: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx";
@@ -152,6 +171,11 @@ pub fn probe() -> Value {
         .join(".vox/hf/hub")
         .join(format!("models--{}", QWEN_MODEL_ID.replace('/', "--")))
         .exists();
+    let voxtral = qwen && venv_has(&qwen_py, "mistral_common");
+    let voxtral_weights = hf_cached(VOXTRAL_MODEL_ID);
+    let kyutai_py = home().join(KYUTAI_VENV_DIR).join("bin/python");
+    let kyutai = is_executable(&kyutai_py) && venv_has(&kyutai_py, "moshi_mlx");
+    let kyutai_weights = hf_cached(KYUTAI_MODEL_ID);
 
     json!({
         "components": {
@@ -166,12 +190,18 @@ pub fn probe() -> Value {
             "piperVoice": comp(voice.exists(), voice.display().to_string()),
             "qwen3": comp(qwen, if qwen { need("mlx-audio") } else { need("optionnel — moteur en test") }),
             "qwen3Model": comp(qwen_weights, if qwen_weights { need("ok") } else { need("~1,7 Go") }),
+            "voxtral": comp(voxtral, if voxtral { need("mlx-audio") } else { need("optionnel — Mistral, FR") }),
+            "voxtralModel": comp(voxtral_weights, if voxtral_weights { need("ok") } else { need("~2,4 Go") }),
+            "kyutai": comp(kyutai, if kyutai { need("moshi-mlx") } else { need("optionnel — Kyutai, FR") }),
+            "kyutaiModel": comp(kyutai_weights, if kyutai_weights { need("ok") } else { need("~4 Go") }),
         },
         // Qwen deliberately does NOT gate this. Anything ANDed here becomes
         // mandatory and re-triggers the installer at every launch; an optional
         // engine under evaluation must never do that.
         "needsSetup": !(whisper && kokoro && piper),
         "qwenReady": qwen && qwen_weights,
+        "voxtralReady": voxtral && voxtral_weights,
+        "kyutaiReady": kyutai && kyutai_weights,
     })
 }
 
@@ -384,57 +414,108 @@ pub fn run_setup(app: &AppHandle, _state: &Arc<AppState>) -> Result<Value, Strin
 /// Kept entirely separate from `run_setup`: this is opt-in, it must never gate
 /// launch, and it must not be able to disturb the working speech stack.
 pub fn install_qwen(app: &AppHandle) -> Result<Value, String> {
-    let venv = home().join(QWEN_VENV_DIR);
-    let venv_py = qwen_python();
-    emit_log(app, "qwen", "Installation du moteur Qwen3-TTS (environnement séparé)…");
+    install_optional(app, OptionalEngine {
+        tag: "qwen",
+        label: "Qwen3-TTS",
+        venv_dir: QWEN_VENV_DIR,
+        deps: QWEN_PIP_DEPS,
+        size: "~1,7 Go",
+        // Loading the model IS the download — which also proves the checkpoint
+        // actually loads on this machine before it can ever be selected.
+        load: "import sys; from mlx_audio.tts.utils import load_model; \
+               load_model(sys.argv[1]); print('loaded', file=sys.stderr)",
+        model_id: QWEN_MODEL_ID,
+    })
+}
+
+/// Voxtral TTS (Mistral). Shares the Qwen venv — see `VOXTRAL_PIP_DEPS`.
+pub fn install_voxtral(app: &AppHandle) -> Result<Value, String> {
+    install_optional(app, OptionalEngine {
+        tag: "voxtral",
+        label: "Voxtral TTS",
+        venv_dir: QWEN_VENV_DIR,
+        deps: VOXTRAL_PIP_DEPS,
+        size: "~2,4 Go",
+        load: "import sys; from mlx_audio.tts.utils import load_model; \
+               load_model(sys.argv[1]); print('loaded', file=sys.stderr)",
+        model_id: VOXTRAL_MODEL_ID,
+    })
+}
+
+/// Kyutai TTS 1.6B (en/fr), in its own venv.
+pub fn install_kyutai(app: &AppHandle) -> Result<Value, String> {
+    install_optional(app, OptionalEngine {
+        tag: "kyutai",
+        label: "Kyutai TTS",
+        venv_dir: KYUTAI_VENV_DIR,
+        deps: KYUTAI_PIP_DEPS,
+        size: "~4 Go",
+        // config + LM + Mimi + tokenizer, then the two French voice embeddings.
+        load: "import sys, json; from huggingface_hub import hf_hub_download as g; r=sys.argv[1]; \
+               c=json.load(open(g(r,'config.json'))); \
+               [g(r,c[k]) for k in ('mimi_name','tokenizer_name')]; g(r,c.get('moshi_name','model.safetensors')); \
+               sig='.%s@%s.safetensors' % (c['model_id']['sig'], c['model_id']['epoch']); \
+               [g('kyutai/tts-voices', 'unmute-prod-website/'+v+sig) for v in ('developpeuse-3.wav','fabieng-enhanced-v2.wav','default_voice.wav')]; \
+               print('loaded', file=sys.stderr)",
+        model_id: KYUTAI_MODEL_ID,
+    })
+}
+
+struct OptionalEngine {
+    tag: &'static str,
+    label: &'static str,
+    venv_dir: &'static str,
+    deps: &'static [&'static str],
+    size: &'static str,
+    /// Python snippet run with the model id as argv[1]; must download weights.
+    load: &'static str,
+    model_id: &'static str,
+}
+
+fn install_optional(app: &AppHandle, e: OptionalEngine) -> Result<Value, String> {
+    let tag = e.tag;
+    let venv = home().join(e.venv_dir);
+    let venv_py = venv.join("bin/python");
+    emit_log(app, tag, &format!("Installation du moteur {} (environnement séparé)…", e.label));
 
     let py = find_python().ok_or_else(|| {
         "Python 3.11+ introuvable — installe-le (brew install python@3.11)".to_string()
     })?;
     if !is_executable(&venv_py) {
-        emit_log(app, "qwen", "Création de ~/.vox/venv-qwen…");
-        run_quiet(&py, &["-m", "venv", &venv.to_string_lossy()], "qwen", app)?;
+        emit_log(app, tag, &format!("Création de ~/{}…", e.venv_dir));
+        run_quiet(&py, &["-m", "venv", &venv.to_string_lossy()], tag, app)?;
     }
     run_quiet(
         &venv_py,
         &["-m", "pip", "install", "--upgrade", "pip", "--disable-pip-version-check",
           "--no-input", "--progress-bar", "off"],
-        "qwen",
+        tag,
         app,
     )?;
 
-    emit_log(app, "qwen", "Installation de mlx-audio (quelques minutes)…");
+    emit_log(app, tag, "Installation des dépendances (quelques minutes)…");
     let args: Vec<&str> = ["-m", "pip", "install", "--disable-pip-version-check",
                            "--no-input", "--progress-bar", "off"]
         .into_iter()
-        .chain(QWEN_PIP_DEPS.iter().copied())
+        .chain(e.deps.iter().copied())
         .collect();
-    run_quiet(&venv_py, &args, "qwen", app)?;
+    run_quiet(&venv_py, &args, tag, app)?;
 
-    // Loading the model IS the download — which also proves the checkpoint
-    // actually loads on this machine before it can ever be selected. Let
-    // huggingface_hub handle the sharded, resumable transfer; `download()`
-    // stays the right tool for the single-file Piper voice.
-    emit_log(app, "qwen", "Téléchargement du modèle Qwen3-TTS (~1,7 Go)…");
+    emit_log(app, tag, &format!("Téléchargement du modèle {} ({})…", e.label, e.size));
     let mut child = Command::new(&venv_py)
-        .args([
-            "-c",
-            "import sys; from mlx_audio.tts.utils import load_model; \
-             load_model(sys.argv[1]); print('loaded', file=sys.stderr)",
-            QWEN_MODEL_ID,
-        ])
+        .args(["-c", e.load, e.model_id])
         .env("HF_HOME", home().join(".vox/hf"))
         .env("HF_HUB_DISABLE_TELEMETRY", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| e.to_string())?;
-    stream_lines(&mut child, app, "qwen");
-    if !child.wait().map_err(|e| e.to_string())?.success() {
-        return Err("le téléchargement du modèle Qwen3-TTS a échoué".into());
+        .map_err(|err| err.to_string())?;
+    stream_lines(&mut child, app, tag);
+    if !child.wait().map_err(|err| err.to_string())?.success() {
+        return Err(format!("le téléchargement du modèle {} a échoué", e.label));
     }
 
-    emit_log(app, "qwen", "Qwen3-TTS prêt ✓");
+    emit_log(app, tag, &format!("{} prêt ✓", e.label));
     Ok(probe())
 }
 

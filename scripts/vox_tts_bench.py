@@ -36,6 +36,7 @@ from vox_tts_corpus import CORPUS  # noqa: E402
 HOME = os.path.expanduser("~")
 VENV = os.path.join(HOME, ".vox/venv/bin/python")
 QWEN_VENV = os.path.join(HOME, ".vox/venv-qwen/bin/python")
+KYUTAI_VENV = os.path.join(HOME, ".vox/venv-kyutai/bin/python")
 
 ENGINES = {
     "kokoro": dict(
@@ -51,6 +52,16 @@ ENGINES = {
     ),
     "qwen3": dict(
         py=QWEN_VENV, script="vox_tts_qwen.py",
+        env=lambda l: {"VOX_TTS_LANG": l, "VOX_TTS_BENCH": "1",
+                       "HF_HOME": os.path.join(HOME, ".vox/hf")},
+    ),
+    "voxtral": dict(
+        py=QWEN_VENV, script="vox_tts_voxtral.py",
+        env=lambda l: {"VOX_TTS_LANG": l, "VOX_TTS_BENCH": "1",
+                       "HF_HOME": os.path.join(HOME, ".vox/hf")},
+    ),
+    "kyutai": dict(
+        py=KYUTAI_VENV, script="vox_tts_kyutai.py",
         env=lambda l: {"VOX_TTS_LANG": l, "VOX_TTS_BENCH": "1",
                        "HF_HOME": os.path.join(HOME, ".vox/hf")},
     ),
