@@ -308,6 +308,10 @@ pub fn init_paths(state: &Arc<AppState>, app: &AppHandle) {
     paths.tts_qwen_script = resource_script(app, "vox_tts_qwen.py");
     let qwen_py = h.join(".vox/venv-qwen/bin/python");
     paths.tts_qwen_python = if is_executable(&qwen_py) { Some(qwen_py) } else { None };
+    paths.tts_voxtral_script = resource_script(app, "vox_tts_voxtral.py");
+    paths.tts_kyutai_script = resource_script(app, "vox_tts_kyutai.py");
+    let kyutai_py = h.join(crate::setup::KYUTAI_VENV_DIR).join("bin/python");
+    paths.tts_kyutai_python = if is_executable(&kyutai_py) { Some(kyutai_py) } else { None };
 }
 
 pub fn start_stt(state: &Arc<AppState>) {
@@ -379,15 +383,27 @@ fn start_tts_engine(state: &Arc<AppState>, app: AppHandle, engine: &'static str)
                 on_ready();
             });
         }
-        "qwen3" => {
+        // Opt-in engines, each in its own venv. Same shape: resolve script +
+        // interpreter, fall back to the language default when not installed.
+        "qwen3" | "voxtral" | "kyutai" => {
+            let (label, venv_dir) = match engine {
+                "voxtral" => ("Voxtral", crate::setup::QWEN_VENV_DIR),
+                "kyutai" => ("Kyutai", crate::setup::KYUTAI_VENV_DIR),
+                _ => ("Qwen3", crate::setup::QWEN_VENV_DIR),
+            };
             let (script, python) = {
                 let paths = state.paths.lock().unwrap();
-                match (&paths.tts_qwen_script, &paths.tts_qwen_python) {
+                let pair = match engine {
+                    "voxtral" => (&paths.tts_voxtral_script, &paths.tts_qwen_python),
+                    "kyutai" => (&paths.tts_kyutai_script, &paths.tts_kyutai_python),
+                    _ => (&paths.tts_qwen_script, &paths.tts_qwen_python),
+                };
+                match pair {
                     (Some(s), Some(p)) => (s.clone(), p.to_string_lossy().to_string()),
                     _ => {
                         let fallback = lang.tts_engine;
                         eprintln!(
-                            "[vox] Qwen3 TTS not installed — falling back to {fallback} \
+                            "[vox] {label} TTS not installed — falling back to {fallback} \
                              (install it from the setup panel)"
                         );
                         drop(paths);
@@ -396,24 +412,26 @@ fn start_tts_engine(state: &Arc<AppState>, app: AppHandle, engine: &'static str)
                     }
                 }
             };
-            let venv = home().join(".vox/venv-qwen");
-            let envs = vec![
+            let venv = home().join(venv_dir);
+            let mut envs = vec![
                 ("VIRTUAL_ENV".into(), venv.to_string_lossy().to_string()),
                 ("HF_HOME".into(), home().join(".vox/hf").to_string_lossy().to_string()),
                 ("VOX_TTS_LANG".into(), lang_code.clone()),
-                (
+            ];
+            if engine == "qwen3" {
+                envs.push((
                     "VOX_QWEN_MODEL".into(),
                     std::env::var("VOX_QWEN_MODEL").unwrap_or_else(|_| crate::setup::QWEN_MODEL_ID.into()),
-                ),
-                (
+                ));
+                envs.push((
                     "VOX_QWEN_VOICE".into(),
                     std::env::var("VOX_QWEN_VOICE").unwrap_or_else(|_| "Serena".into()),
-                ),
-            ];
-            println!("[vox] starting Qwen3 TTS daemon...");
-            match DaemonHandle::spawn(&python, &script, envs, "qwen3", Some(on_ready)) {
+                ));
+            }
+            println!("[vox] starting {label} TTS daemon...");
+            match DaemonHandle::spawn(&python, &script, envs, engine, Some(on_ready)) {
                 Ok(d) => *state.tts.lock().unwrap() = Some(d),
-                Err(e) => eprintln!("[vox] Qwen3 TTS daemon spawn failed: {e}"),
+                Err(e) => eprintln!("[vox] {label} TTS daemon spawn failed: {e}"),
             }
         }
         "piper" => {

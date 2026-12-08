@@ -355,9 +355,13 @@ const vocabWordsEl = document.getElementById('vocab-words')
 const vocabReplEl = document.getElementById('vocab-repl')
 const engineSelect = document.getElementById('tts-engine-select')
 const engineRow = document.getElementById('row-tts-engine')
-const ENGINE_KEYS = ['auto', 'kokoro', 'piper', 'qwen3', 'say']
+const ENGINE_KEYS = ['auto', 'kokoro', 'piper', 'qwen3', 'voxtral', 'kyutai', 'say']
 const ENGINE_LABEL = { auto: 'engAuto', kokoro: 'engKokoro', piper: 'engPiper',
-                       qwen3: 'engQwen', say: 'engSay' }
+                       qwen3: 'engQwen', voxtral: 'engVoxtral', kyutai: 'engKyutai',
+                       say: 'engSay' }
+// Opt-in engines appear only once installed (or when already selected, so the
+// current value still displays).
+const ENGINE_READY_KEY = { qwen3: 'qwenReady', voxtral: 'voxtralReady', kyutai: 'kyutaiReady' }
 let engineRowVisible = false
 
 const dictKeySelect = document.getElementById('dict-key-select')
@@ -431,6 +435,8 @@ function renderEngineOptions() {
   const cur = engineSelect.value
   engineSelect.innerHTML = ''
   for (const k of ENGINE_KEYS) {
+    const readyKey = ENGINE_READY_KEY[k]
+    if (readyKey && !(probe && probe[readyKey]) && k !== (engineSelect.dataset.want || cur)) continue
     const o = document.createElement('option')
     o.value = k
     o.textContent = L[ENGINE_LABEL[k]]
@@ -502,7 +508,9 @@ function applyUiLang() {
   setText('lbl-setup', labels.repair)
 }
 
-// Update button reflects updateInfo: null → "Check", up-to-date, or "Download".
+// Update button reflects updateInfo: null → "Check", up-to-date, "Install X"
+// (swaps the app in place and relaunches), or "Download X" when Vox can't
+// install itself (not run from a bundle, or the install failed).
 let updateInfo = null
 const updateBtn = document.getElementById('update-btn')
 
@@ -510,13 +518,18 @@ function renderUpdateBtn() {
   const labels = LABEL_TABLE[uiLang] || LABEL_TABLE.fr
   updateBtn.disabled = false
   updateBtn.classList.remove('ok')
+  updateBtn.title = (updateInfo && updateInfo.error) || ''
   if (!updateInfo) {
     updateBtn.textContent = labels.check
   } else if (updateInfo.checking) {
     updateBtn.textContent = labels.checking
     updateBtn.disabled = true
+  } else if (updateInfo.installing) {
+    updateBtn.textContent = labels.installing
+    updateBtn.disabled = true
   } else if (updateInfo.hasUpdate) {
-    updateBtn.textContent = labels.download + ' ' + updateInfo.latest
+    const verb = updateInfo.error ? labels.updateFailed : updateInfo.canInstall ? labels.install : labels.download
+    updateBtn.textContent = verb + ' ' + updateInfo.latest
   } else {
     updateBtn.textContent = labels.upToDate
     updateBtn.classList.add('ok')
@@ -524,8 +537,21 @@ function renderUpdateBtn() {
 }
 
 updateBtn.addEventListener('click', async () => {
-  if (updateInfo && updateInfo.hasUpdate && updateInfo.url) {
-    invoke('open_url', { url: updateInfo.url })
+  if (updateInfo && updateInfo.hasUpdate) {
+    if (updateInfo.canInstall && !updateInfo.error) {
+      const info = updateInfo
+      updateInfo = { ...info, installing: true }
+      renderUpdateBtn()
+      try {
+        // Success quits Vox and reopens the new version.
+        await invoke('install_update')
+      } catch (err) {
+        updateInfo = { ...info, error: String(err) }
+        renderUpdateBtn()
+      }
+    } else if (updateInfo.url) {
+      invoke('open_url', { url: updateInfo.url })
+    }
     return
   }
   updateInfo = { checking: true }
@@ -630,7 +656,11 @@ async function fillControls() {
     btn.classList.toggle('on', (btn.dataset.hermes === 'on') === (s.hermes_voice !== false))
   }
   applyVisualSettings(s)
-  if (engineRowVisible) engineSelect.value = s.tts_engine || 'auto'
+  if (engineRowVisible) {
+    engineSelect.dataset.want = s.tts_engine || 'auto'
+    renderEngineOptions()
+    engineSelect.value = engineSelect.dataset.want
+  }
   refreshResets()
 }
 
@@ -932,8 +962,9 @@ async function init() {
   providerStatus = await invoke('provider_status').catch(() => ({}))
   // Only offer the voice-engine picker once there is something to pick.
   probe = await invoke('probe_setup').catch(() => null)
-  engineRowVisible = !!(probe && probe.qwenReady)
+  engineRowVisible = !!(probe && (probe.qwenReady || probe.voxtralReady || probe.kyutaiReady))
   engineRow.style.display = engineRowVisible ? '' : 'none'
+  renderEngineOptions()
   await fillControls()
   refreshDictStatus()
   loadVocabulary()

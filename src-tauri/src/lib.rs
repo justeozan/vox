@@ -24,6 +24,7 @@ pub mod quick_reply;
 pub mod setup;
 pub mod speech;
 pub mod targets;
+pub mod updater;
 pub mod vocab;
 pub mod watch;
 pub mod workspace;
@@ -68,7 +69,7 @@ pub struct Settings {
     #[serde(default = "default_agent_reply_max")]
     pub agent_reply_max_chars: usize,
     /// "auto" (language-derived, the historical behaviour) | "kokoro" |
-    /// "piper" | "qwen3" | "say".
+    /// "piper" | "qwen3" | "voxtral" | "kyutai" | "say".
     #[serde(default = "default_tts_engine")]
     pub tts_engine: String,
     /// Which LLM answers: "ollama" (local) | "claude-cli" / "codex-cli"
@@ -250,7 +251,7 @@ pub fn persisted_provider() -> String {
 fn default_tts_engine() -> String {
     "auto".into()
 }
-pub const TTS_ENGINES: &[&str] = &["auto", "kokoro", "piper", "qwen3", "say"];
+pub const TTS_ENGINES: &[&str] = &["auto", "kokoro", "piper", "qwen3", "voxtral", "kyutai", "say"];
 
 /// Collapse the user's setting into one concrete engine.
 ///
@@ -263,6 +264,8 @@ pub fn resolve_engine(s: &Settings) -> &'static str {
         "kokoro" => "kokoro",
         "piper" => "piper",
         "qwen3" => "qwen3",
+        "voxtral" => "voxtral",
+        "kyutai" => "kyutai",
         "say" => "say",
         _ => lang_config(&s.language).tts_engine,
     }
@@ -464,6 +467,11 @@ pub struct Paths {
     /// a python without mlx_audio would just report a missing dependency at
     /// every launch.
     pub tts_qwen_python: Option<PathBuf>,
+    /// Voxtral runs in the same mlx-audio venv as Qwen (`tts_qwen_python`).
+    pub tts_voxtral_script: Option<PathBuf>,
+    pub tts_kyutai_script: Option<PathBuf>,
+    /// ~/.vox/venv-kyutai — moshi-mlx pins its own mlx, so it gets its own venv.
+    pub tts_kyutai_python: Option<PathBuf>,
     pub stt_python: Option<PathBuf>,
     pub tts_python: Option<PathBuf>,
     pub whisper_cli: Option<PathBuf>,
@@ -1422,7 +1430,7 @@ fn ui_state(state: tauri::State<'_, Arc<AppState>>, code: u8) {
     state.ui_busy_at.store(now_unix(), Ordering::SeqCst);
 }
 
-/// Install an optional speech engine (Qwen3-TTS). Separate from `run_setup`
+/// Install an optional speech engine (Qwen3-TTS, Voxtral, Kyutai). Separate from `run_setup`
 /// on purpose: it must never gate launch.
 #[tauri::command]
 async fn install_engine(
@@ -1430,13 +1438,17 @@ async fn install_engine(
     state: tauri::State<'_, Arc<AppState>>,
     name: String,
 ) -> Result<Value, String> {
-    if name != "qwen3" {
+    if !["qwen3", "voxtral", "kyutai"].contains(&name.as_str()) {
         return Err(format!("unknown engine \"{name}\""));
     }
     let st = state.inner().clone();
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let res = setup::install_qwen(&handle);
+        let res = match name.as_str() {
+            "voxtral" => setup::install_voxtral(&handle),
+            "kyutai" => setup::install_kyutai(&handle),
+            _ => setup::install_qwen(&handle),
+        };
         if res.is_ok() {
             // Re-probe paths so the engine becomes selectable without a restart.
             daemons::init_paths(&st, &handle);
@@ -1550,38 +1562,121 @@ fn version_gt(a: &str, b: &str) -> bool {
     false
 }
 
-/// Ask GitHub for the latest release and report whether it's newer. Full
-/// silent auto-install needs tauri-plugin-updater + a signed feed + release CI;
-/// for now this surfaces the update and one-click opens the download.
+/// Set while an update is being installed, so the background updater and the
+/// Settings button never install twice at once.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+/// Bundle already swapped by the background updater, waiting for a quiet
+/// moment to relaunch. A click on "Install" relaunches it right away.
+static PENDING_RELAUNCH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Ask GitHub for the latest release and report whether it's newer.
+/// `canInstall`: Vox runs from an app bundle, so `install_update` can swap it.
 #[tauri::command]
 async fn check_update() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let current = env!("CARGO_PKG_VERSION").to_string();
-        let latest_tag = ureq::get("https://api.github.com/repos/justeozan/vox/releases/latest")
-            .set("User-Agent", "vox-updater")
-            .set("Accept", "application/vnd.github+json")
-            .timeout(Duration::from_secs(8))
-            .call()
-            .ok()
-            .and_then(|r| r.into_json::<Value>().ok())
-            .and_then(|v| v.get("tag_name").and_then(|t| t.as_str()).map(String::from));
-
-        match latest_tag {
-            Some(tag) => {
-                let latest = tag.trim_start_matches('v').to_string();
-                json!({
-                    "current": current,
-                    "latest": latest,
-                    "hasUpdate": version_gt(&latest, &current),
-                    "url": licence::download_url("https://github.com/justeozan/vox/releases/latest"),
-                })
-            }
+        let can_install = updater::current_bundle().is_some();
+        match updater::latest_release() {
+            Some(rel) => json!({
+                "current": current,
+                "latest": rel.version,
+                "hasUpdate": version_gt(&rel.version, &current),
+                "canInstall": can_install,
+                "url": licence::download_url("https://github.com/justeozan/vox/releases/latest"),
+            }),
             // No releases yet / offline — report "up to date" rather than error.
-            None => json!({ "current": current, "latest": current, "hasUpdate": false, "url": "" }),
+            None => json!({ "current": current, "latest": current, "hasUpdate": false, "canInstall": false, "url": "" }),
         }
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Download, verify and install the latest release over the running bundle,
+/// then relaunch. Returns only on failure (success quits this process).
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    if let Some(bundle) = PENDING_RELAUNCH.lock().unwrap().clone() {
+        updater::relaunch(&app, &bundle);
+        return Ok(());
+    }
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return Err("an update is already being installed".into());
+    }
+    let res = tauri::async_runtime::spawn_blocking(|| {
+        let rel = updater::latest_release().ok_or("can't reach GitHub releases")?;
+        if !version_gt(&rel.version, env!("CARGO_PKG_VERSION")) {
+            return Err("already up to date".to_string());
+        }
+        println!("[vox] installing update {}", rel.version);
+        updater::install(&rel)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(bundle) => {
+            updater::relaunch(&app, &bundle);
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("[vox] update failed: {e}");
+            UPDATING.store(false, Ordering::SeqCst);
+            Err(e)
+        }
+    }
+}
+
+/// Background updater (release builds only): a minute after launch, then every
+/// 6 h, install any newer release, wait until Vox is idle (not listening,
+/// speaking, thinking or running a local agent) and relaunch into it.
+fn spawn_auto_update(app: AppHandle, state: Arc<AppState>) {
+    const EVERY: Duration = Duration::from_secs(6 * 3600);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        if !updater::is_release_build() {
+            println!("[vox] auto-update off: not a signed release build");
+            return;
+        }
+        loop {
+            if let Some(rel) = updater::latest_release() {
+                if version_gt(&rel.version, env!("CARGO_PKG_VERSION"))
+                    && !UPDATING.swap(true, Ordering::SeqCst)
+                {
+                    println!("[vox] auto-update: installing {}", rel.version);
+                    match updater::install(&rel) {
+                        Ok(bundle) => {
+                            *PENDING_RELAUNCH.lock().unwrap() = Some(bundle.clone());
+                            let _ = app.emit("update-installed", json!({ "version": rel.version }));
+                            wait_until_idle(&state);
+                            println!("[vox] auto-update: relaunching into {}", rel.version);
+                            updater::relaunch(&app, &bundle);
+                            return;
+                        }
+                        Err(e) => {
+                            eprintln!("[vox] auto-update failed: {e}");
+                            UPDATING.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+}
+
+/// Block until Vox has been at rest for two consecutive checks, 5 s apart.
+fn wait_until_idle(state: &Arc<AppState>) {
+    let idle = || {
+        ui_at_rest(state)
+            && !dictation::is_recording()
+            && state.agents.lock().map(|a| a.is_empty()).unwrap_or(false)
+    };
+    let mut calm = 0;
+    while calm < 2 {
+        std::thread::sleep(Duration::from_secs(5));
+        calm = if idle() { calm + 1 } else { 0 };
+    }
 }
 
 #[tauri::command]
@@ -1861,7 +1956,8 @@ pub fn run() {
         agents: Mutex::new(Vec::new()),
         agent_seq: AtomicU64::new(0),
         active_project: Mutex::new(active_project),
-        startup_brief_done: AtomicBool::new(false),
+        // Relaunched by an update: skip the spoken recap, the user didn't open Vox.
+        startup_brief_done: AtomicBool::new(updater::take_relaunch_marker()),
         interrupt_gen: AtomicU64::new(0),
         paths: Mutex::new(Paths {
             stt_script: None,
@@ -1869,6 +1965,9 @@ pub fn run() {
             tts_piper_script: None,
             tts_qwen_script: None,
             tts_qwen_python: None,
+            tts_voxtral_script: None,
+            tts_kyutai_script: None,
+            tts_kyutai_python: None,
             stt_python: None,
             tts_python: None,
             whisper_cli: None,
@@ -1957,6 +2056,7 @@ pub fn run() {
             replay_recap,
             get_version,
             check_update,
+            install_update,
             open_url,
             licence_status,
             licence_activate,
@@ -1973,6 +2073,7 @@ pub fn run() {
                     handle_activation_urls(app.handle(), urls);
                 }
                 spawn_licence_refresh(app.handle().clone());
+                spawn_auto_update(app.handle().clone(), state.clone());
             }
 
             // Prompt for microphone access up front so the webview mic isn't a
