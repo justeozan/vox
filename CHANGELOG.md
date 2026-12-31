@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-31
+
+### Changed
+- Replace resting pill with invisible dimensional refractive wave (#40)
+
 ## 0.8.0 - 2026-11-29
 
 ### Added
