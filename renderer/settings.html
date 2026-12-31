@@ -207,6 +207,13 @@
       <div class="setting-group">
         <div class="group-title" id="grp-app-title">Application</div>
         <div class="setting-row">
+          <div class="setting-label" id="lbl-wave-style">Réfraction de l'onde</div>
+          <div class="row-ctl">
+            <select id="wave-style-select" class="setting-select"></select>
+            <button class="reset-btn" data-reset="wave_style">↺</button>
+          </div>
+        </div>
+        <div class="setting-row">
           <div class="setting-label"><span id="lbl-glass">Transparence</span></div>
           <div class="row-ctl">
             <div class="range-wrap">
@@ -325,6 +332,15 @@ const glassValue = document.getElementById('glass-value')
 const blurRange = document.getElementById('blur-range')
 const blurValue = document.getElementById('blur-value')
 const glassStyleSegment = document.getElementById('glass-style-segment')
+const waveStyleSelect = document.getElementById('wave-style-select')
+const WAVE_STYLES = ['lensing', 'rift', 'echelon', 'tesseract', 'torsion']
+const WAVE_STYLE_LABEL = {
+  lensing: 'waveLensing',
+  rift: 'waveRift',
+  echelon: 'waveEchelon',
+  tesseract: 'waveTesseract',
+  torsion: 'waveTorsion',
+}
 let liquidAvailable = false
 const providerSelect = document.getElementById('provider-select')
 const PROVIDERS = ['ollama', 'claude-cli', 'codex-cli', 'anthropic', 'openai']
@@ -439,6 +455,19 @@ function renderEngineOptions() {
   engineSelect.value = cur || 'auto'
 }
 
+function renderWaveStyleOptions() {
+  const L = LABEL_TABLE[uiLang] || LABEL_TABLE.fr
+  const cur = waveStyleSelect.value || curSettings.wave_style || 'lensing'
+  waveStyleSelect.innerHTML = ''
+  for (const k of WAVE_STYLES) {
+    const o = document.createElement('option')
+    o.value = k
+    o.textContent = L[WAVE_STYLE_LABEL[k]]
+    waveStyleSelect.appendChild(o)
+  }
+  waveStyleSelect.value = WAVE_STYLES.includes(cur) ? cur : 'lensing'
+}
+
 // t: 0..100, 100 = most transparent. Only the CSS tint moves; the native glass
 // behind is untouched.
 function applyTransparency(t) {
@@ -470,6 +499,8 @@ function applyVisualSettings(s) {
   for (const b of glassStyleSegment.querySelectorAll('button')) {
     b.classList.toggle('on', b.dataset.glassStyle === style)
   }
+  const ws = WAVE_STYLES.includes(s.wave_style) ? s.wave_style : 'lensing'
+  waveStyleSelect.value = ws
 }
 
 function applyUiLang() {
@@ -488,10 +519,12 @@ function applyUiLang() {
   document.getElementById('lbl-glass').textContent = labels.glass
   document.getElementById('lbl-blur').textContent = labels.blur
   document.getElementById('lbl-glass-style').textContent = labels.glassStyle
+  document.getElementById('lbl-wave-style').textContent = labels.waveStyle
   document.getElementById('glass-style-liquid').textContent = labels.glassLiquid
   document.getElementById('glass-style-frosted').textContent = labels.glassFrosted
   document.getElementById('glass-style-liquid').title = liquidAvailable ? '' : labels.glassLiquidNA
   document.getElementById('lbl-tts-engine').textContent = labels.ttsEngine
+  renderWaveStyleOptions()
   renderEngineOptions()
   renderDictationI18n()
   for (const b of agentReplySegment.querySelectorAll('button')) {
@@ -845,6 +878,10 @@ glassStyleSegment.addEventListener('click', (e) => {
   if (!btn || btn.disabled) return
   for (const b of glassStyleSegment.querySelectorAll('button')) b.classList.toggle('on', b === btn)
   saveSettings({ glass_style: btn.dataset.glassStyle })
+})
+
+waveStyleSelect.addEventListener('change', () => {
+  saveSettings({ wave_style: waveStyleSelect.value })
 })
 
 langSegment.addEventListener('click', (e) => {

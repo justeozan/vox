@@ -26,6 +26,7 @@ pub mod speech;
 pub mod targets;
 pub mod vocab;
 pub mod watch;
+pub mod wave_glass;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -44,8 +45,9 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-pub const BAR_W: f64 = 28.0;
-pub const BAR_H: f64 = 28.0;
+pub const BAR_W: f64 = 0.0;
+pub const BAR_H: f64 = 0.0;
+const RECT_RADIUS: f64 = 0.0;
 const PILL_RADIUS: f64 = 28.0;
 /// NSPopUpMenuWindowLevel. See the setLevel call in `setup` for why not 25.
 #[cfg(target_os = "macos")]
@@ -107,6 +109,10 @@ pub struct Settings {
     /// (classic frosted blur).
     #[serde(default = "default_glass_style")]
     pub glass_style: String,
+    /// Dimensional voice-wave refraction style: "lensing" | "rift" | "echelon"
+    /// | "tesseract" | "torsion".
+    #[serde(default = "default_wave_style")]
+    pub wave_style: String,
 }
 
 fn default_glass_transparency() -> u8 {
@@ -139,6 +145,16 @@ fn parse_glass_style(v: &Value) -> String {
         .map(|s| s.to_lowercase())
         .filter(|s| GLASS_STYLES.contains(&s.as_str()))
         .unwrap_or_else(default_glass_style)
+}
+fn default_wave_style() -> String {
+    wave_glass::DimensionalStyle::Lensing.as_str().into()
+}
+fn parse_wave_style(v: &Value) -> String {
+    v.get("wave_style")
+        .and_then(|v| v.as_str())
+        .and_then(wave_glass::DimensionalStyle::from_name)
+        .map(|s| s.as_str().to_string())
+        .unwrap_or_else(default_wave_style)
 }
 
 fn default_true() -> bool {
@@ -209,6 +225,7 @@ impl Default for Settings {
             glass_transparency: default_glass_transparency(),
             glass_blur: default_glass_blur(),
             glass_style: default_glass_style(),
+            wave_style: default_wave_style(),
         }
     }
 }
@@ -391,6 +408,11 @@ fn load_settings() -> Settings {
         .unwrap_or_else(default_glass_transparency);
     let glass_blur = parse_glass_blur(&persisted);
     let glass_style = parse_glass_style(&persisted);
+    let wave_style = std::env::var("VOX_WAVE_STYLE")
+        .ok()
+        .and_then(|s| wave_glass::DimensionalStyle::from_name(&s))
+        .map(|s| s.as_str().to_string())
+        .unwrap_or_else(|| parse_wave_style(&persisted));
     let hermes_voice = persisted
         .get("hermes_voice")
         .and_then(|v| v.as_bool())
@@ -410,6 +432,7 @@ fn load_settings() -> Settings {
         glass_transparency,
         glass_blur,
         glass_style,
+        wave_style,
     }
 }
 
@@ -703,11 +726,19 @@ static BLUR_NOW: AtomicU8 = AtomicU8::new(100);
 /// Last radius pushed to the native view (f64 bits), to skip no-op sets.
 #[cfg(target_os = "macos")]
 static PILL_RADIUS_NOW: AtomicU64 = AtomicU64::new(0);
+/// True while collapsed to the invisible resting state (hides the native
+/// glass/blur view completely so Vox is transparent and invisible at rest).
+static PILL_COLLAPSED: AtomicBool = AtomicBool::new(true);
 
-/// A capsule: half the height, capped at the pill's 28pt once panels make it
-/// tall. The resting bead (BAR_W x BAR_H, 28pt) is therefore a circle.
+/// Corner radius for a given height: 0 at the collapsed invisible resting
+/// state, interpolating smoothly up to a 28pt capsule when panels open.
 fn radius_for(h: f64) -> f64 {
-    (h / 2.0).min(PILL_RADIUS)
+    if h <= BAR_H {
+        RECT_RADIUS
+    } else {
+        let t = ((h - BAR_H) / (40.0 - BAR_H)).clamp(0.0, 1.0);
+        (RECT_RADIUS + (h / 2.0 - RECT_RADIUS) * t).min(PILL_RADIUS)
+    }
 }
 
 fn current_hit_rect() -> PillRect {
@@ -864,7 +895,12 @@ unsafe fn set_glass_blur(blur: u8) {
     if view.is_null() {
         return;
     }
-    let _: () = msg_send![view, setAlphaValue: blur_alpha(blur)];
+    let alpha = if PILL_COLLAPSED.load(Ordering::SeqCst) {
+        0.0
+    } else {
+        blur_alpha(blur)
+    };
+    let _: () = msg_send![view, setAlphaValue: alpha];
 }
 
 #[cfg(target_os = "macos")]
@@ -897,6 +933,8 @@ fn hermes_info() -> Value {
 fn glass_info() -> Value {
     json!({
         "liquid_glass": LIQUID_GLASS.load(Ordering::SeqCst),
+        "dimensional_wave": wave_glass::is_attached(),
+        "wave_style": wave_glass::current_style().as_str(),
         "glass_style": if LIQUID_ACTIVE.load(Ordering::SeqCst) { "liquid" } else { "frosted" },
     })
 }
@@ -1086,6 +1124,10 @@ async fn set_settings(
             if next.get("glass_style").is_some() {
                 settings.glass_style = parse_glass_style(&next);
                 apply_glass_style_kind(&app, settings.glass_style.clone());
+            }
+            if next.get("wave_style").is_some() {
+                settings.wave_style = parse_wave_style(&next);
+                wave_glass::update_style(&settings.wave_style);
             }
             if let Some(e) = next.get("tts_engine").and_then(|v| v.as_str()) {
                 let e = e.to_lowercase();
@@ -1336,6 +1378,9 @@ fn audio_done(state: tauri::State<'_, Arc<AppState>>, id: u64) {
 #[tauri::command]
 fn set_pill_frame(window: WebviewWindow, width: f64, height: f64, duration_ms: u64) {
     let target = pill_rect(width, height);
+    let collapsed = width <= BAR_W + 0.5 || height <= BAR_H + 0.5;
+    PILL_COLLAPSED.store(collapsed, Ordering::SeqCst);
+    wave_glass::update_panels_open(!collapsed);
     {
         let mut g = PILL_STATE.lock().unwrap();
         let now = std::time::Instant::now();
@@ -1346,6 +1391,11 @@ fn set_pill_frame(window: WebviewWindow, width: f64, height: f64, duration_ms: u
     }
     #[cfg(target_os = "macos")]
     {
+        let bg_alpha = if collapsed {
+            0.0
+        } else {
+            blur_alpha(BLUR_NOW.load(Ordering::SeqCst))
+        };
         let _ = window.run_on_main_thread(move || unsafe {
             use objc2::msg_send;
             use objc2::runtime::{AnyClass, AnyObject};
@@ -1361,6 +1411,7 @@ fn set_pill_frame(window: WebviewWindow, width: f64, height: f64, duration_ms: u
             );
             if duration_ms == 0 {
                 let _: () = msg_send![view, setFrame: rect];
+                let _: () = msg_send![view, setAlphaValue: bg_alpha];
                 return;
             }
             let _: () = msg_send![AnyClass::get(c"NSAnimationContext").unwrap(), beginGrouping];
@@ -1382,6 +1433,7 @@ fn set_pill_frame(window: WebviewWindow, width: f64, height: f64, duration_ms: u
             let _: () = msg_send![ctx, setAllowsImplicitAnimation: true];
             let anim: *mut AnyObject = msg_send![view, animator];
             let _: () = msg_send![anim, setFrame: rect];
+            let _: () = msg_send![anim, setAlphaValue: bg_alpha];
             let _: () = msg_send![AnyClass::get(c"NSAnimationContext").unwrap(), endGrouping];
         });
     }
@@ -1887,6 +1939,7 @@ pub fn run() {
     });
 
     let alt_space = Shortcut::new(Some(Modifiers::ALT), Code::Space);
+    let alt_shift_r = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyR);
     let dictate = alt_shift_space();
     let exit_state = state.clone();
 
@@ -1906,6 +1959,8 @@ pub fn run() {
                     }
                     if shortcut == &alt_space {
                         let _ = app.emit("toggle-listening", ());
+                    } else if shortcut == &alt_shift_r {
+                        let _ = app.emit("trigger-recap", ());
                     }
                 })
                 .build(),
@@ -1944,6 +1999,9 @@ pub fn run() {
             resolve_vocab_suggestion,
             audio_done,
             set_pill_frame,
+            wave_glass::set_wave_state,
+            wave_glass::set_wave_audio,
+            wave_glass::set_wave_style,
             rerun_setup,
             glass_info,
             interrupt,
@@ -2197,9 +2255,17 @@ pub fn run() {
                             // Both views exist; show the saved style (the
                             // other is hidden), with the saved blur.
                             let kind = app.state::<Arc<AppState>>().settings.lock().unwrap().glass_style.clone();
-                            PILL_RADIUS_NOW.store(PILL_RADIUS.to_bits(), Ordering::SeqCst);
+                            PILL_RADIUS_NOW.store(radius_for(BAR_H).to_bits(), Ordering::SeqCst);
                             set_glass_style_kind(&kind);
                             println!("[vox] pill background: {kind} (NSGlassEffectView available)");
+                        }
+                        let wave_style = app.state::<Arc<AppState>>().settings.lock().unwrap().wave_style.clone();
+                        wave_glass::update_style(&wave_style);
+                        if wave_glass::attach(app.handle(), content, webview) {
+                            println!(
+                                "[vox] dimensional spacetime refraction wave attached (style={})",
+                                wave_glass::current_style().as_str()
+                            );
                         }
                     }
                     PILL_RADIUS_NOW.store(radius_for(BAR_H).to_bits(), Ordering::SeqCst);
@@ -2242,7 +2308,12 @@ pub fn run() {
                         sync_pill_radius();
                         let h = current_hit_rect();
                         let (rx, ry) = (fr.origin.x + h.x, fr.origin.y + h.y);
-                        let mut inside = pt.x >= rx && pt.x <= rx + h.w && pt.y >= ry && pt.y <= ry + h.h;
+                        let mut inside = h.w > 0.0
+                            && h.h > 0.0
+                            && pt.x >= rx
+                            && pt.x <= rx + h.w
+                            && pt.y >= ry
+                            && pt.y <= ry + h.h;
                         // A drag/click in progress must never lose its events.
                         if buttons != 0 && !ignoring.load(Ordering::SeqCst) {
                             inside = true;
@@ -2260,6 +2331,9 @@ pub fn run() {
 
             if let Err(e) = app.global_shortcut().register(alt_space) {
                 eprintln!("[vox] failed to register Alt+Space: {e}");
+            }
+            if let Err(e) = app.global_shortcut().register(alt_shift_r) {
+                eprintln!("[vox] failed to register Alt+Shift+R: {e}");
             }
             // Dictation: Fn & co. through the event tap, ⌥⇧Space through the plugin.
             dictation::init(app.handle().clone(), state.clone());
@@ -2401,7 +2475,7 @@ pub fn run() {
                 } else {
                     daemons::start_stt(&st);
                     daemons::start_tts(&st, handle.clone());
-                    println!("[vox] ready — Option+Space to activate, Cmd+, (menu) opens the Settings window");
+                    println!("[vox] ready — Option+Space to activate, Option+Shift+R for recap, Cmd+, (menu) opens the Settings window");
                 }
             });
 
@@ -2423,15 +2497,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resting_pill_is_a_small_circle() {
-        const { assert!(BAR_W <= 32.0 && BAR_H <= 32.0) };
-        assert_eq!(BAR_W, BAR_H);
-        assert_eq!(radius_for(BAR_H), BAR_H / 2.0);
-        assert_eq!(PILL_BASE.w, BAR_W);
-        assert_eq!(PILL_BASE.h, BAR_H);
-        // The hit area is exactly the bead, centred: no dead zone around it.
-        assert_eq!(PILL_BASE.x, (ENV_W - BAR_W) / 2.0);
-        assert_eq!(current_hit_rect().w, BAR_W);
+    fn resting_state_is_completely_invisible_and_click_through() {
+        assert_eq!(BAR_W, 0.0);
+        assert_eq!(BAR_H, 0.0);
+        assert_eq!(radius_for(BAR_H), 0.0);
+        assert_eq!(PILL_BASE.w, 0.0);
+        assert_eq!(PILL_BASE.h, 0.0);
+        assert_eq!(current_hit_rect().w, 0.0);
+        assert_eq!(current_hit_rect().h, 0.0);
+    }
+
+    #[test]
+    fn renderer_uses_invisible_rest_and_pure_colorless_refractive_wave() {
+        let html = include_str!("../../renderer/index.html");
+        let wave = include_str!("../../renderer/wave.js");
+        assert!(!html.contains("drop-glyph"));
+        assert!(html.contains("id=\"refraction-wave\""));
+        assert!(html.contains("src=\"wave.js\""));
+        assert!(html.contains("const DROP_W = 0"));
+        assert!(html.contains("const DROP_H = 0"));
+        assert!(wave.contains("set_wave_state"));
+        assert!(wave.contains("set_wave_audio"));
+        // Strictly sober optical refraction: zero holographic/rainbow color generation.
+        assert!(!wave.contains("spectral("));
+        assert!(!wave.contains("hsla("));
+        assert!(!wave.contains("uHueShift"));
     }
 
     #[test]
@@ -2488,6 +2578,34 @@ mod tests {
         assert_eq!(parse_glass_style(&json!({"glass_style": "Liquid"})), "liquid");
         assert_eq!(parse_glass_style(&json!({"glass_style": "neon"})), "liquid");
         assert_eq!(parse_glass_style(&json!({"glass_style": 4})), "liquid");
+    }
+
+    #[test]
+    fn wave_style_defaults_to_lensing_and_round_trips() {
+        assert_eq!(Settings::default().wave_style, "lensing");
+        let v = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(v.get("wave_style"), Some(&json!("lensing")));
+        let old: Settings = serde_json::from_value(json!({})).unwrap_or_default();
+        assert_eq!(old.wave_style, "lensing");
+        for style in ["lensing", "rift", "echelon", "tesseract", "torsion"] {
+            let s = Settings {
+                wave_style: style.into(),
+                ..Default::default()
+            };
+            let back: Settings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+            assert_eq!(back.wave_style, style);
+        }
+    }
+
+    #[test]
+    fn wave_style_parsing_supports_all_five_and_rejects_unknown() {
+        assert_eq!(parse_wave_style(&json!({})), "lensing");
+        assert_eq!(parse_wave_style(&json!({"wave_style": "rift"})), "rift");
+        assert_eq!(parse_wave_style(&json!({"wave_style": "Echelon"})), "echelon");
+        assert_eq!(parse_wave_style(&json!({"wave_style": "tesseract"})), "tesseract");
+        assert_eq!(parse_wave_style(&json!({"wave_style": "torsion"})), "torsion");
+        assert_eq!(parse_wave_style(&json!({"wave_style": "droplet"})), "lensing");
+        assert_eq!(parse_wave_style(&json!({"wave_style": 42})), "lensing");
     }
 
     #[test]

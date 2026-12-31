@@ -74,87 +74,35 @@
                 height var(--pill-dur) var(--pill-ease);
   }
 
-  /* ── Drop — idle "water drop". After a few minutes unused the pill morphs
-       into a small round glass bead (48px, bottom-centred where it was). Only
-       .shell's own width/height/radius animate — never a transform — so the
-       native glass follows. 999px clamps to a perfect capsule at every size, so
-       the radius transition can't glitch on the way. */
+  /* ── Invisible resting base — completely transparent when no panel is open.
+       Voice presence is rendered by the native WindowServer Liquid Glass
+       refractive wave (with monochrome achromatic fallback pre-macOS 26),
+       leaving zero painted pixels or solid shape on screen at rest. */
   body.dropped .shell {
-    border-radius: 999px;
-    background: rgba(3, 3, 6, calc(var(--tint-a) * 0.55));
-    border-color: rgba(255,255,255,0.24);
-    box-shadow: inset 0 1px 1px rgba(255,255,255,0.35), inset 0 -3px 8px rgba(255,255,255,0.08);
+    border-radius: 0;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    opacity: 0;
+    pointer-events: none;
   }
-  /* Specular highlight: a layer above the glass, invisible in the normal pill. */
-  .shell::after {
-    content: '';
+  body.dropped.hovered .shell {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  /* ── Pure Optical Refractive Horizontal Wave (fallback canvas pre-macOS 26) */
+  .refraction-wave {
     position: absolute;
-    inset: 0;
-    border-radius: inherit;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 148px;
     pointer-events: none;
     z-index: 1;
-    opacity: 0;
-    background:
-      radial-gradient(120% 120% at 30% 20%, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0.07) 30%, transparent 55%),
-      radial-gradient(80% 80% at 72% 88%, rgba(255,255,255,0.12), transparent 60%);
-    transition: opacity 0.4s var(--pill-ease), filter 0.26s var(--pill-ease);
-  }
-  body.dropped .shell::after { opacity: 1; }
-  body.dropped.hovered .shell::after { filter: brightness(1.55); }
-
-  /* Three tiny bars that breathe — the drop's only content. They land as the
-     shrink finishes and vanish fast on wake. */
-  .drop-glyph {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    pointer-events: none;
-    z-index: 2;
-    opacity: 0;
-    transform: scale(0.6);
-    transition: opacity 120ms var(--pill-ease), transform 120ms var(--pill-ease);
-  }
-  .drop-glyph span {
-    display: block;
-    width: 2px;
-    border-radius: 2px;
-    background: rgba(255,255,255,0.88);
-    transition: background 0.3s;
-  }
-  .drop-glyph span:nth-child(1), .drop-glyph span:nth-child(3) { height: 5px; }
-  .drop-glyph span:nth-child(2) { height: 10px; }
-  body.dropped .drop-glyph {
-    opacity: 1;
-    transform: scale(1);
-    transition: opacity 260ms var(--pill-ease) 340ms, transform 380ms var(--pill-ease) 340ms;
-  }
-  body.dropped .drop-glyph span { animation: dropBreathe 2.8s ease-in-out infinite; }
-  body.dropped .drop-glyph span:nth-child(2) { animation-delay: 0.35s; }
-  body.dropped .drop-glyph span:nth-child(3) { animation-delay: 0.7s; }
-  /* State lives in the glyph: colour + tempo (the shell rim/glow carries it too). */
-  body.dropped.running .drop-glyph span, body.dropped.announcing .drop-glyph span { background: var(--violet); }
-  body.dropped.listening .drop-glyph span, body.dropped.active .drop-glyph span { background: #4ade80; animation-duration: 0.9s; }
-  body.dropped.dictating .drop-glyph span { background: #f472b6; animation-duration: 0.9s; }
-  body.dropped.speaking .drop-glyph span { background: #60a5fa; animation-duration: 1.2s; }
-  body.dropped.thinking .drop-glyph span, body.dropped.dictation-processing .drop-glyph span { background: #f59e0b; animation-duration: 1.6s; }
-  /* A pending announcement: one small violet dot on the bead's rim. */
-  body.dropped.has-announce .drop-glyph::after {
-    content: '';
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--violet);
-    box-shadow: 0 0 6px var(--violet);
-  }
-  @keyframes dropBreathe {
-    0%, 100% { transform: scaleY(0.7); }
-    50%      { transform: scaleY(1.15); }
+    display: none;
+    background: transparent;
   }
 
   /* Glows are INSET so they follow the pill's rounded corners. An outer
@@ -171,6 +119,28 @@
   body.dictating .shell { border-color: rgba(244,114,182,0.6); animation: shellPulseRose 2.2s ease-in-out infinite; }
   body.speaking  .shell { border-color: rgba(96,165,250,0.55); animation: shellPulseBlue 2.6s ease-in-out infinite; }
   body.running   .shell { border-color: rgba(167,139,250,0.4); }
+
+  /* Keep the shell completely transparent and inert whenever panels are closed:
+     never flash a pill border, glow, or entrance animation over the wave. */
+  body.dropped .shell,
+  body.dropped.boot .shell,
+  body.dropped.announcing .shell,
+  body.dropped.running .shell,
+  body.dropped.returning .shell,
+  body.dropped.appearing .shell,
+  body.dropped.active .shell,
+  body.dropped.listening .shell,
+  body.dropped.thinking .shell,
+  body.dropped.dictation-processing .shell,
+  body.dropped.dictating .shell,
+  body.dropped.speaking .shell {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    animation: none;
+    opacity: 0;
+  }
+  body.dropped .boot-sweep { animation: none; }
 
   @keyframes shellPulseGreen {
     0%, 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.09), inset 0 0 14px rgba(74,222,128,0.14); }
@@ -402,86 +372,6 @@
   body.boot .waveform span      { background: rgba(196,181,253,0.9); }
   body.announcing .waveform span { background: rgba(167,139,250,0.75); }
 
-  /* ── Transcript overlay — per-letter reveal ────────────────────────────── */
-  /* A floating caption above the bead (outside .shell, no pill behind it), so
-     the bead itself never grows to carry text. Hidden while a panel is open. */
-  .transcript {
-    position: absolute;
-    left: 40px;
-    right: 40px;
-    bottom: 40px;
-    text-align: center;
-    pointer-events: none;
-    font-size: 12.5px;
-    /* Fixed, so enlarging the spoken word can't grow the line box and shift
-       the whole transcript vertically. */
-    line-height: 20px;
-    font-weight: 500;
-    color: rgba(255,255,255,0.95);
-    white-space: nowrap;
-    overflow: hidden;
-    opacity: 0;
-    transition: opacity 0.35s ease;
-    text-shadow: 0 0 6px rgba(0,0,0,0.85), 0 1px 12px rgba(0,0,0,0.7);
-    z-index: 2;
-  }
-  .transcript.visible { opacity: 1; }
-  body.carousel-open .transcript, body.setup-open .transcript { opacity: 0; }
-  /* The text rides on its own track so a line longer than the pill can slide
-     right-to-left and be read through, instead of being clipped mid-word. */
-  .transcript .track {
-    display: inline-block;
-    white-space: nowrap;
-    will-change: transform;
-  }
-  .transcript .ch {
-    display: inline-block;
-    opacity: 0;
-    transform: translateY(4px) scale(0.9);
-    animation: chIn 0.3s var(--smooth) forwards;
-  }
-  .transcript .ch.sp { width: 0.28em; }
-  /* Delegation echo — the exact prompt Vox sent an agent. Violet, because it is
-     Vox reporting an action rather than speaking to you. */
-  .transcript.deleg { color: #d6c9ff; }
-  /* Karaoke: the word being said is white and enlarged, everything else is
-     grey at normal size. `scale` is a transform, not a font-size change, so
-     the surrounding words never reflow — the line keeps its measured width and
-     the follow-the-voice scroll stays exact. */
-  .transcript .w {
-    display: inline-block;
-    transform-origin: 50% 50%;
-    transition: color 0.12s ease, transform 0.14s var(--smooth),
-                margin 0.14s var(--smooth);
-  }
-  /* Only dim once a word-by-word pass is actually running: without audio to
-     follow (your own transcript) the line stays fully legible. */
-  .transcript.karaoke .w { color: rgba(255,255,255,0.42); }
-  /* Zoom with `transform`, make room with a per-word margin computed in JS.
-     Neither alone works: `font-size` reserves the right space but reflows the
-     line VERTICALLY (the whole transcript bobs as the highlight moves), while
-     `scale()` leaves the vertical alone but reserves nothing — and its overlap
-     is proportional to word length, so no fixed em margin can serve both a
-     3-letter and a 10-letter word. So: transform for the look (zero vertical
-     effect), and a margin measured from each word's own width for the room.
-     See KARAOKE_ZOOM in the script. */
-  .transcript.karaoke .w.spoken {
-    color: #fff;
-    text-shadow: 0 1px 8px rgba(0,0,0,0.5);
-  }
-  @keyframes chIn { to { opacity: 1; transform: translateY(0) scale(1); } }
-  .transcript .caret {
-    display: inline-block;
-    width: 2px;
-    height: 13px;
-    margin-left: 3px;
-    vertical-align: -2px;
-    background: currentColor;
-    opacity: 0.7;
-    animation: caretBlink 1s steps(2, start) infinite;
-  }
-  @keyframes caretBlink { 50% { opacity: 0; } }
-
   /* ── Label ─────────────────────────────────────────────────────────────── */
   .label {
     font-size: 11px;
@@ -605,10 +495,9 @@
 
   @media (prefers-reduced-motion: reduce) {
     .bar, .panel-btn { transition-duration: 0.01ms; }
-    body .bar, body.dropped .bar, .shell::after, body.dropped .drop-glyph, .drop-glyph {
+    body .bar, body.dropped .bar {
       transition-duration: 0.01ms; transition-delay: 0s;
     }
-    body.dropped .drop-glyph span { animation: none; }
     .carousel.closing, .setup.closing,
     body.carousel-open .carousel, body.setup-open .setup {
       animation-duration: 0.01ms;
@@ -716,10 +605,9 @@
 </style>
 </head>
 <body>
-<div class="transcript" id="transcript"></div>
+<canvas id="refraction-wave" class="refraction-wave" aria-hidden="true"></canvas>
 <div class="shell" data-tauri-drag-region>
   <div class="boot-sweep"></div>
-  <div class="drop-glyph" aria-hidden="true"><span></span><span></span><span></span></div>
 
   <div class="carousel" id="carousel"></div>
 
@@ -749,7 +637,7 @@
   </div>
 
   <div class="panel-actions">
-    <button class="panel-btn" id="recap-btn" aria-label="recap">
+    <button class="panel-btn" id="recap-btn" aria-label="recap" title="Recap (⌥⇧R)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 12a9 9 0 1 0 2.83-6.54"/>
         <polyline points="3 3 3 8 8 8"/>
@@ -760,6 +648,7 @@
 </div>
 
 <script src="shared.js"></script>
+<script src="wave.js"></script>
 <script>
 // ── Tauri bridge ──────────────────────────────────────────────────────────────
 const { convertFileSrc } = window.__TAURI__.core
@@ -793,14 +682,15 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const shellEl = document.querySelector('.shell')
 let lastPill = null  // [w, h] last applied; null until the first (unanimated) call
 
-// The pill is a tiny glass bead (the "drop") at rest, in EVERY state: it never
-// grows to listen or speak. Only an opened panel (carousel / setup) unfolds it,
-// and it falls back to the bead when closed. Keep DROP_SIZE in sync with BAR_W /
-// BAR_H in lib.rs (native blur + hit area).
-const DROP_SIZE = 28
-const DROP_HOVER_SIZE = 32
-const DROP_HOVER_MS = 260  // swell on hover
+// At rest, Vox is completely transparent and invisible (0x0 collapsed frame,
+// click-through, no native glass). Keep DROP_W / DROP_H in sync with
+// BAR_W / BAR_H in lib.rs.
+const DROP_W = 0
+const DROP_H = 0
 let dropped = true         // derived from the panels, see bodyClasses()
+
+const waveCanvas = document.getElementById('refraction-wave')
+if (window.VoxWave && waveCanvas) window.VoxWave.init(waveCanvas)
 
 // ── State machine ─────────────────────────────────────────────────────────────
 let state = 'idle'
@@ -901,12 +791,12 @@ document.querySelector('.shell').addEventListener('transitionend', (e) => {
 function bodyClasses() {
   dropped = !carouselOpen && !setupOpen
   updatePanels()
+  if (window.VoxWave) window.VoxWave.setPanelsOpen(!dropped)
   document.body.className = state
     + (dropped ? ' dropped' : '')
     + (setupOpen ? ' setup-open' : '')
     + (carouselOpen ? ' carousel-open' : '')
     + (hovered ? ' hovered' : '')
-    + (transcriptEl.classList.contains('visible') ? ' has-transcript' : '')
     + (pendingAnnouncements > 0 ? ' has-announce' : '')
     + (appearing ? ' appearing' : '')
     + (returning ? ' returning' : '')
@@ -929,6 +819,7 @@ function setState(s) {
   syncDuck(s)
   invoke('ui_state', { code: UI_CODES[s] ?? 0 }).catch(() => {})
   bodyClasses()
+  if (window.VoxWave) window.VoxWave.setState(s)
   const labels = LABEL_TABLE[uiLang] || LABEL_TABLE.fr
   setLabel(labels[s] || '')
   updateBadge()
@@ -985,41 +876,100 @@ const LEVEL_FULL_SCALE = 0.15   // RMS that fills a bar (speech sits ~0.03–0.1
 
 // TTS clips are played through an <audio> element (so echo cancellation can
 // serve barge-in); routing that through WebAudio would change that path. So we
-// decode each clip separately and keep a 20 ms RMS envelope to read at
-// currentTime. Fetch is CORS-allowed by Tauri's asset protocol for our origin.
+// decode each clip separately and keep a 20 ms multi-band RMS envelope (overall
+// + low/mid/high speech bands) to read at currentTime.
 const envCtx = new OfflineAudioContext(1, 1, 16000)
 const ENV_HOP_S = 0.02
 async function loadEnvelope(src) {
   const raw = await (await fetch(src)).arrayBuffer()
   const decoded = await envCtx.decodeAudioData(raw)
   const ch = decoded.getChannelData(0)
-  const hop = Math.max(1, Math.round(decoded.sampleRate * ENV_HOP_S))
-  const frames = new Float32Array(Math.ceil(ch.length / hop))
-  for (let f = 0; f < frames.length; f++) {
-    let sum = 0
+  const sr = decoded.sampleRate || 16000
+  const hop = Math.max(1, Math.round(sr * ENV_HOP_S))
+  const count = Math.ceil(ch.length / hop)
+  const rms  = new Float32Array(count)
+  const low  = new Float32Array(count)
+  const mid  = new Float32Array(count)
+  const high = new Float32Array(count)
+  // Simple 1-pole crossover coefficients (~380Hz and ~2200Hz)
+  const aLow = 1 - Math.exp(-2 * Math.PI * 380 / sr)
+  const aMid = 1 - Math.exp(-2 * Math.PI * 2200 / sr)
+  let lp1 = 0, lp2 = 0
+  for (let f = 0; f < count; f++) {
+    let sAll = 0, sL = 0, sM = 0, sH = 0
     const end = Math.min(ch.length, (f + 1) * hop)
-    for (let i = f * hop; i < end; i++) sum += ch[i] * ch[i]
-    frames[f] = Math.sqrt(sum / Math.max(1, end - f * hop))
+    for (let i = f * hop; i < end; i++) {
+      const x = ch[i]
+      lp1 += aLow * (x - lp1)
+      lp2 += aMid * (x - lp2)
+      const m = lp2 - lp1
+      const h = x - lp2
+      sAll += x * x
+      sL += lp1 * lp1
+      sM += m * m
+      sH += h * h
+    }
+    const n = Math.max(1, end - f * hop)
+    rms[f]  = Math.sqrt(sAll / n)
+    low[f]  = Math.min(1, Math.sqrt(Math.sqrt(sL / n) / 0.12))
+    mid[f]  = Math.min(1, Math.sqrt(Math.sqrt(sM / n) / 0.10))
+    high[f] = Math.min(1, Math.sqrt(Math.sqrt(sH / n) / 0.06))
   }
-  return frames
+  return { rms, low, mid, high }
 }
 
-function outputLevel(audio) {
-  const frames = audio._env
-  if (!frames || audio.paused) return null
+function outputSample(audio) {
+  const env = audio._env
+  if (!env || audio.paused) return null
   const f = Math.floor(audio.currentTime / ENV_HOP_S)
   // Peak of a ~60 ms window so consonants don't vanish between frames.
-  let v = 0
-  for (let k = f - 1; k <= f + 1; k++) if (frames[k] > v) v = frames[k]
-  return v
+  let v = 0, l = 0, m = 0, h = 0
+  for (let k = f - 1; k <= f + 1; k++) {
+    if (env.rms[k] > v) v = env.rms[k]
+    if (env.low[k] > l) l = env.low[k]
+    if (env.mid[k] > m) m = env.mid[k]
+    if (env.high[k] > h) h = env.high[k]
+  }
+  return { rms: v, bands: { low: l, mid: m, high: h } }
 }
 
-// Returns the current real level, or null when there is none to show (the
-// caller then falls back to the synthetic animation for that state).
-function liveLevel(s) {
-  if ((s === 'active' || s === 'listening') && analyser) return getRMS()
+let micFreqBuf = null
+function micSample() {
+  if (!analyser) return null
+  const rms = getRMS()
+  if (!micFreqBuf || micFreqBuf.length !== analyser.frequencyBinCount) {
+    micFreqBuf = new Uint8Array(analyser.frequencyBinCount)
+  }
+  analyser.getByteFrequencyData(micFreqBuf)
+  const avg = (a, b) => {
+    let s = 0
+    const end = Math.min(micFreqBuf.length, b)
+    for (let i = a; i < end; i++) s += micFreqBuf[i]
+    return end > a ? (s / (end - a)) / 255 : 0
+  }
+  return {
+    rms,
+    bands: {
+      low:  Math.min(1, avg(2, 14) * 1.35),
+      mid:  Math.min(1, avg(14, 58) * 1.45),
+      high: Math.min(1, avg(58, 160) * 1.75),
+    },
+  }
+}
+
+// Returns { rms, bands } for the active real signal, or null when synthetic
+// motion should drive the state.
+function liveSample(s) {
+  if ((s === 'active' || s === 'listening') && analyser) return micSample()
   if ((s === 'speaking' || s === 'announcing' || s === 'boot') && currentAudio) {
-    return outputLevel(currentAudio)
+    return outputSample(currentAudio)
+  }
+  if (s === 'dictating') {
+    const lvl = dictLevel()
+    return {
+      rms: lvl * 0.14,
+      bands: { low: Math.min(1, lvl * 1.3), mid: Math.min(1, lvl * 1.15), high: Math.min(1, lvl * 0.9) },
+    }
   }
   return null
 }
@@ -1027,213 +977,79 @@ function liveLevel(s) {
 let rafId
 function animateWaveform(s) {
   cancelAnimationFrame(rafId)
+  rafId = 0
   levelHist.fill(0)
   levelSmooth = 0
 
+  // Sleep completely when resting with panels closed (0% CPU/GPU).
+  const isResting = (s === 'idle' || s === 'running')
+  if (isResting && dropped) {
+    if (window.VoxWave) window.VoxWave.setAudioSample(null, null)
+    return
+  }
+
   function tick() {
     const t = Date.now()
-    const live = liveLevel(s)
-    if (live !== null) {
-      // Fast attack, slower release: reads as voice, not as jitter.
-      levelSmooth = live > levelSmooth
-        ? levelSmooth * 0.35 + live * 0.65
-        : levelSmooth * 0.8 + live * 0.2
-      if (t - levelLastPush >= LEVEL_STEP_MS) {
-        levelLastPush = t
-        levelHist.copyWithin(0, 1)
-        levelHist[BAR_COUNT - 1] = levelSmooth < 0.003 ? 0 : levelSmooth
-      }
+    const sample = liveSample(s)
+    const live = sample ? sample.rms : null
+
+    if (window.VoxWave) {
+      window.VoxWave.setAudioSample(live, sample ? sample.bands : null)
     }
-    bars.forEach((b, i) => {
-      let h = 4
+
+    // Only animate the legacy bar spans when a panel is actually open.
+    if (!dropped) {
       if (live !== null) {
-        h = 4 + Math.min(1, Math.sqrt(levelHist[i] / LEVEL_FULL_SCALE)) * 26
-      } else if (s === 'idle') {
-        // Gentle breathing so the bar always feels alive
-        h = 3 + Math.abs(Math.sin(t / 2400 + i * 0.4)) * 2.5
-      } else if (s === 'active') {
-        h = 4 + Math.abs(Math.sin(t / 1600 + i * 0.32)) * 4
-      } else if (s === 'listening') {
-        h = 6 + Math.abs(Math.sin(t / 105 + i * 0.75)) * 23
-      } else if (s === 'dictating') {
-        // Driven by the native mic level (dictation-level event), with a little motion so quiet moments still breathe.
-        const lvl = dictLevel()
-        h = 4 + Math.min(1, lvl * 1.6) * (6 + Math.abs(Math.sin(t / 110 + i * 0.7)) * 20)
-      } else if (s === 'thinking' || s === 'dictation-processing') {
-        const phase = (t / 260 + i * 0.5) % (BAR_COUNT * 0.5)
-        h = 4 + Math.max(0, 21 - Math.abs(phase - BAR_COUNT * 0.25) * 3)
-      } else if (s === 'speaking') {
-        h = 5 + Math.abs(Math.sin(t / 92 + i * 0.9)) * 19
-      } else if (s === 'running') {
-        h = 4   // static: the work indicator lives on the agent badge icon
-      } else if (s === 'announcing') {
-        // Travelling wave, L→R: something arrived from outside, as opposed to
-        // boot's centre-out "waking up" or speaking's conversational bounce.
-        const phase = (t / 150 - i * 0.55) % 7
-        h = 5 + Math.max(0, 17 - Math.abs(phase - 1.5) * 9)
-      } else if (s === 'boot') {
-        // Center-out ripple — the "AI arriving" wave
-        const center = (BAR_COUNT - 1) / 2
-        const dist = Math.abs(i - center)
-        const wave = Math.sin(t / 115 - dist * 0.55)
-        h = 6 + Math.max(0, wave) * Math.max(4, 22 - dist * 1.5)
+        // Fast attack, slower release: reads as voice, not as jitter.
+        levelSmooth = live > levelSmooth
+          ? levelSmooth * 0.35 + live * 0.65
+          : levelSmooth * 0.8 + live * 0.2
+        if (t - levelLastPush >= LEVEL_STEP_MS) {
+          levelLastPush = t
+          levelHist.copyWithin(0, 1)
+          levelHist[BAR_COUNT - 1] = levelSmooth < 0.003 ? 0 : levelSmooth
+        }
       }
-      b.style.height = h.toFixed(1) + 'px'
-    })
+      bars.forEach((b, i) => {
+        let h = 4
+        if (live !== null) {
+          h = 4 + Math.min(1, Math.sqrt(levelHist[i] / LEVEL_FULL_SCALE)) * 26
+        } else if (s === 'idle') {
+          h = 3 + Math.abs(Math.sin(t / 2400 + i * 0.4)) * 2.5
+        } else if (s === 'active') {
+          h = 4 + Math.abs(Math.sin(t / 1600 + i * 0.32)) * 4
+        } else if (s === 'listening') {
+          h = 6 + Math.abs(Math.sin(t / 105 + i * 0.75)) * 23
+        } else if (s === 'dictating') {
+          const lvl = dictLevel()
+          h = 4 + Math.min(1, lvl * 1.6) * (6 + Math.abs(Math.sin(t / 110 + i * 0.7)) * 20)
+        } else if (s === 'thinking' || s === 'dictation-processing') {
+          const phase = (t / 260 + i * 0.5) % (BAR_COUNT * 0.5)
+          h = 4 + Math.max(0, 21 - Math.abs(phase - BAR_COUNT * 0.25) * 3)
+        } else if (s === 'speaking') {
+          h = 5 + Math.abs(Math.sin(t / 92 + i * 0.9)) * 19
+        } else if (s === 'running') {
+          h = 4
+        } else if (s === 'announcing') {
+          const phase = (t / 150 - i * 0.55) % 7
+          h = 5 + Math.max(0, 17 - Math.abs(phase - 1.5) * 9)
+        } else if (s === 'boot') {
+          const center = (BAR_COUNT - 1) / 2
+          const dist = Math.abs(i - center)
+          const wave = Math.sin(t / 115 - dist * 0.55)
+          h = 6 + Math.max(0, wave) * Math.max(4, 22 - dist * 1.5)
+        }
+        b.style.height = h.toFixed(1) + 'px'
+      })
+    }
+
+    if ((state === 'idle' || state === 'running') && dropped) {
+      rafId = 0
+      return
+    }
     rafId = requestAnimationFrame(tick)
   }
   rafId = requestAnimationFrame(tick)
-}
-
-// ── Transcript reveal ─────────────────────────────────────────────────────────
-const transcriptEl = document.getElementById('transcript')
-let transcriptHideTimer = null
-let transcriptScrollTimer = null
-
-function showTranscript(text, holdMs = 8000, { deleg = false } = {}) {
-  clearTimeout(transcriptHideTimer)
-  transcriptHideTimer = null
-  stopKaraoke()
-  transcriptEl.classList.toggle('deleg', deleg)
-  transcriptEl.innerHTML = ''
-
-  // Words wrap the per-letter spans so a word can be highlighted as a unit
-  // while the reveal still animates character by character.
-  const track = document.createElement('span')
-  track.className = 'track'
-  const words = []
-  let charIndex = 0
-  const perChar = Math.max(13, Math.min(34, 900 / Math.max(text.length, 1)))
-
-  // Split keeping the separators, so spacing survives the round trip.
-  for (const piece of text.split(/(\s+)/)) {
-    if (!piece) continue
-    const isSpace = /^\s+$/.test(piece)
-    const wordEl = document.createElement('span')
-    wordEl.className = isSpace ? 'w sp-w' : 'w'
-    for (const ch of piece) {
-      const span = document.createElement('span')
-      span.className = 'ch' + (ch === ' ' ? ' sp' : '')
-      span.textContent = ch === ' ' ? ' ' : ch
-      span.style.animationDelay = (charIndex * perChar) + 'ms'
-      wordEl.appendChild(span)
-      charIndex++
-    }
-    if (!isSpace) {
-      words.push({ el: wordEl, start: charIndex - piece.length, end: charIndex })
-    }
-    track.appendChild(wordEl)
-  }
-
-  const caret = document.createElement('span')
-  caret.className = 'caret'
-  track.appendChild(caret)
-  transcriptEl.appendChild(track)
-  transcriptEl.classList.add('visible')
-  bodyClasses()
-
-  // One forced layout per sentence: measure every word at rest, then never
-  // read layout again while the highlight moves.
-  for (const w of words) w.pad = Math.round(w.el.offsetWidth * (KARAOKE_ZOOM - 1) / 2)
-
-  karaoke = { track, words, total: charIndex, overflow: 0, active: -1 }
-  karaoke.overflow = Math.max(0, track.scrollWidth - transcriptEl.clientWidth)
-
-  // Fallback when there's no audio to follow (the user's own transcript, or a
-  // `say` fallback): time-based scroll so a long line still reads through.
-  clearTimeout(transcriptScrollTimer)
-  const revealMs = charIndex * perChar + 300
-  let scrollMs = 0
-  if (karaoke.overflow > 4) {
-    scrollMs = Math.round((karaoke.overflow / 70) * 1000) + 1500
-    transcriptScrollTimer = setTimeout(() => {
-      // Karaoke took over in the meantime — leave it alone.
-      if (karaoke && karaoke.driven) return
-      track.style.transition = 'transform ' + (scrollMs - 1500) + 'ms linear'
-      track.style.transform = 'translateX(-' + karaoke.overflow + 'px)'
-    }, revealMs + 600)
-  }
-
-  // holdMs = 0 → no auto-hide (live speech: the next sentence or the
-  // speaking-done handler decides). Otherwise never hide mid-scroll.
-  if (holdMs > 0) {
-    transcriptHideTimer = setTimeout(hideTranscript, Math.max(holdMs, revealMs + scrollMs))
-  }
-}
-
-// ── Karaoke ───────────────────────────────────────────────────────────────────
-// Highlight follows the AUDIO, not a guessed reading speed: progress through
-// the WAV maps to progress through the sentence. It's linear rather than
-// phoneme-aligned — the daemons return a WAV, not word timings — but over one
-// short sentence at a steady speaking rate it tracks closely, and it can never
-// drift out of sync with the voice the way a fixed px/s scroll does.
-const KARAOKE_ZOOM = 1.2
-let karaoke = null
-let karaokeRaf = 0
-
-function stopKaraoke() {
-  if (karaokeRaf) cancelAnimationFrame(karaokeRaf)
-  karaokeRaf = 0
-  karaoke = null
-  transcriptEl.classList.remove('karaoke')
-}
-
-function driveKaraoke(audio) {
-  if (!karaoke || !karaoke.words.length) return
-  karaoke.driven = true
-  transcriptEl.classList.add('karaoke')
-  // Drop the timed scroll: the audio drives position from here on.
-  karaoke.track.style.transition = 'transform 0.18s linear'
-
-  const step = () => {
-    if (!karaoke || !audio || audio.paused || audio.ended) {
-      karaokeRaf = 0
-      return
-    }
-    const dur = audio.duration
-    if (dur && isFinite(dur) && dur > 0) {
-      const p = Math.min(1, audio.currentTime / dur)
-      const at = p * karaoke.total
-      let idx = karaoke.words.findIndex((w) => at < w.end)
-      if (idx < 0) idx = karaoke.words.length - 1
-
-      if (idx !== karaoke.active) {
-        const prev = karaoke.active
-        karaoke.active = idx
-        // Only touch the two words that changed — repainting all of them every
-        // step is what makes a karaoke line shimmer.
-        for (const i of [prev, idx]) {
-          const w = karaoke.words[i]
-          if (!w) continue
-          const on = i === idx
-          w.el.classList.toggle('spoken', on)
-          w.el.style.transform = on ? 'scale(' + KARAOKE_ZOOM + ')' : ''
-          // Exactly the width the zoom will claim on each side — measured from
-          // this word, so a long word gets more room than a short one.
-          w.el.style.margin = on ? '0 ' + w.pad + 'px' : ''
-        }
-        // Keep the spoken word in view, a third in from the left so the next
-        // few words are already readable.
-        if (karaoke.overflow > 4) {
-          const target = karaoke.words[idx].el.offsetLeft - transcriptEl.clientWidth * 0.33
-          const x = Math.max(0, Math.min(karaoke.overflow, target))
-          karaoke.track.style.transform = 'translateX(-' + x + 'px)'
-        }
-      }
-    }
-    karaokeRaf = requestAnimationFrame(step)
-  }
-  if (!karaokeRaf) karaokeRaf = requestAnimationFrame(step)
-}
-
-function hideTranscript() {
-  transcriptEl.classList.remove('visible')
-  stopKaraoke()
-  clearTimeout(transcriptScrollTimer)
-  clearTimeout(transcriptHideTimer)
-  transcriptHideTimer = null
-  voxIsShowing = false
-  bodyClasses()
 }
 
 // ── VAD core ──────────────────────────────────────────────────────────────────
@@ -1355,7 +1171,6 @@ function vadTick() {
           pcmChunks = []
           speechOnsetAt = null
           clearTimeout(silenceTimer); silenceTimer = null
-          hideTranscript()
           setState('listening')
         }
       } else {
@@ -1494,7 +1309,6 @@ function startDictation(app, key) {
   // A turn still 'thinking' is simply superseded: its late speaking-* / play-wav
   // events are ignored while dictating (see guards in the listeners).
   if (micStream) deactivateVox()
-  hideTranscript()
   setState('dictating')
   if (app) setLabel('✎ ' + app)
 }
@@ -1503,23 +1317,16 @@ function stopDictation() {
   if (state !== 'dictating') return      // stale event
   dictLvlTarget = 0
   setState('dictation-processing')
-  hideTranscript()
 }
 
 function cancelDictation() {
   dictLvlTarget = 0
-  hideTranscript()
   if (dictBusy()) setState(dictRestState())
 }
 
-function finishDictation(p) {
+function finishDictation(_p) {
   if (state === 'dictating') return      // a newer dictation already started
-  hideTranscript()
   if (dictBusy()) setState(dictRestState())
-  const text = ((p && p.text) || '').trim()
-  voxIsShowing = false
-  if (p && p.ok && text) showTranscript(text, 2800)
-  else if (p && !p.ok) showTranscript((uiLang === 'en' ? 'dictation failed — ' : 'dictée échouée — ') + ((p.error || '').trim() || '?'), 4000)
 }
 
 listen('dictation-start', (e) => {
@@ -1534,11 +1341,6 @@ listen('dictation-level', (e) => {
 })
 listen('dictation-stop', () => { stopDictation() })
 listen('dictation-cancel', () => { cancelDictation() })
-listen('dictation-latched', () => {
-  if (state !== 'dictating') return
-  voxIsShowing = false
-  showTranscript((LABEL_TABLE[uiLang] || LABEL_TABLE.fr).dictLatched.replace('%s', dictKeyShort(dictKey)), 0)
-})
 listen('dictation-done', (e) => { finishDictation(e.payload) })
 
 
@@ -1547,8 +1349,7 @@ listen('dictation-done', (e) => { finishDictation(e.payload) })
 function syncWindow(durOverride) {
   let w, h
   if (dropped) {
-    const s = hovered ? DROP_HOVER_SIZE : DROP_SIZE
-    ;[w, h] = [s, s]
+    ;[w, h] = [DROP_W, DROP_H]
   } else if (setupOpen) {
     ;[w, h] = SIZE_SETUP
   } else if (carouselOpen) {
@@ -1604,6 +1405,7 @@ function openCarousel() {
   if (carouselOpen) return
   carouselOpen = true
   bodyClasses()
+  animateWaveform(state)
   syncWindow()
 }
 
@@ -1704,7 +1506,7 @@ listen('pill-hover', (e) => {
     if (hovered) return
     hovered = true
     bodyClasses()
-    syncWindow(dropped ? DROP_HOVER_MS : undefined)
+    syncWindow()
     return
   }
   if (userDragging) return
@@ -1713,7 +1515,7 @@ listen('pill-hover', (e) => {
   hoverOutTimer = setTimeout(() => {
     hovered = false
     bodyClasses()
-    syncWindow(dropped ? DROP_HOVER_MS : undefined)
+    syncWindow()
   }, 140)
 })
 
@@ -1779,6 +1581,7 @@ function openSetup() {
   carouselOpen = false
   setupOpen = true
   bodyClasses()
+  animateWaveform(state)
   syncWindow()
 }
 
@@ -1895,18 +1698,19 @@ qwenBtn.addEventListener('click', async () => {
 })
 
 
-// Recap button — replay the worktree recap on demand. Ignored while Vox is
-// already busy talking/listening/thinking (sessions would just queue up),
-// and debounced: a double-click must not queue two recaps.
+// Recap button / ⌥⇧R — replay the worktree recap on demand. Ignored while Vox
+// is already busy talking/listening/thinking (sessions would just queue up),
+// and debounced: a double-click or key repeat must not queue two recaps.
 let lastRecapAt = 0
-document.getElementById('recap-btn').addEventListener('click', () => {
+function triggerRecap() {
   const now = Date.now()
   if (now - lastRecapAt < 1500) return
   if (state === 'idle' || state === 'active' || state === 'running') {
     lastRecapAt = now
     invoke('replay_recap')
   }
-})
+}
+document.getElementById('recap-btn').addEventListener('click', triggerRecap)
 
 
 
@@ -1942,6 +1746,7 @@ listen('pill-appear', playReturn)
 listen('pill-shown', playEntrance)
 
 listen('toggle-listening', toggleVox)
+listen('trigger-recap', triggerRecap)
 
 listen('setup-needed', (e) => {
   lastProbe = e.payload
@@ -1984,14 +1789,6 @@ listen('speaking-done', () => {
   if (state === 'speaking' || state === 'boot' || state === 'thinking' || state === 'announcing') {
     setState(micStream ? 'active' : (agentCount > 0 ? 'running' : 'idle'))
   }
-  if (carouselOpen) closeCarousel(1400)
-  if (transcriptEl.classList.contains('visible')) {
-    clearTimeout(transcriptHideTimer)
-    // Clear out promptly once the voice stops. Leaving the last sentence up for
-    // 45s meant the pill spent most of its life displaying something already
-    // said — the bar should return to rest when Vox is done.
-    transcriptHideTimer = setTimeout(hideTranscript, voxIsShowing ? 2200 : 1300)
-  }
 })
 
 // TTS audio: played here so echo cancellation enables barge-in. Payload is
@@ -2008,10 +1805,6 @@ listen('play-wav', (e) => {
   const src = convertFileSrc(e.payload.path)
   const id = e.payload.id
   if (e.payload.workspace) {
-    // Sessions serialize on the Rust side, so the recap may start speaking
-    // after another reply's speaking-done already closed the carousel —
-    // reopen it lazily whenever a workspace-tagged sentence plays.
-    if (!carouselOpen && carouselEl.children.length > 0) openCarousel()
     highlightWorkspace(e.payload.workspace)
   }
   let acked = false
@@ -2031,21 +1824,13 @@ listen('play-wav', (e) => {
   })
   currentAudio.onended = finish
   currentAudio.onerror = finish
-  // Highlight + scroll follow this clip's playback position.
-  currentAudio.onplaying = () => driveKaraoke(currentAudio)
-  currentAudio.play().then(() => driveKaraoke(currentAudio)).catch(finish)
+  currentAudio.play().catch(finish)
 })
 
-// Worktree cards for the recap carousel — arrives just before the brief.
-// Only auto-open from a resting/boot state; never yank the UI open while the
-// user is mid-recording or mid-reply (play-wav reopens it lazily anyway).
+// Worktree cards for the recap carousel. Never auto-opens: only a click on
+// the resting rectangle opens the carousel.
 listen('workspaces-data', (e) => {
-  // Build only. The watcher refreshes this every 30s, so auto-opening here kept
-  // the worktree list permanently on screen with no way to dismiss it. It opens
-  // for the startup recap (which is about those cards) and otherwise when you
-  // click the pill.
   buildCarousel(Array.isArray(e.payload) ? e.payload : [])
-  if (state === 'boot') openCarousel()
 })
 
 listen('agent-status', (e) => {
@@ -2090,36 +1875,9 @@ document.getElementById('announce-badge').addEventListener('click', () => {
   }
 })
 
-// The exact prompt sent to an agent. Vox says one short sentence out loud, so
-// this is the only place the full drafted prompt is ever visible in headless
-// mode, where the agent writes nothing the ADE could show. A native launch also
-// emits this, and there the prompt is visible in the agent's own terminal too.
 listen('delegation', (e) => {
   const p = e.payload || {}
-  const prompt = (p.prompt || '').trim()
-  if (!prompt) return
-  voxIsShowing = false
-  showTranscript('→ ' + (p.project || '?') + ' — ' + prompt, 14000, { deleg: true })
   if (p.project) highlightWorkspace(p.project)
-})
-
-listen('transcript', (e) => {
-  if (dictBusy()) return
-  if (e.payload && e.payload.trim()) {
-    voxIsShowing = false
-    showTranscript(e.payload.trim())
-  }
-})
-
-// Live transcript of Vox's own speech, one sentence at a time. The last
-// sentence sticks around after speaking-done (that's usually the advice).
-let voxIsShowing = false
-listen('speaking-text', (e) => {
-  if (dictBusy()) return
-  const t = (e.payload.text || '').trim()
-  if (!t) return
-  voxIsShowing = true
-  showTranscript(t, 0)
 })
 
 listen('startup-brief-starting', () => {
@@ -2155,7 +1913,7 @@ listen('startup-brief-starting', () => {
   } catch {}
 })()
 
-console.log('[vox renderer] ready — ⌥Space to talk, ⌘, opens Settings')
+console.log('[vox renderer] ready — ⌥Space to talk, ⌥⇧R for recap, ⌘, opens Settings')
 </script>
 </body>
 </html>
