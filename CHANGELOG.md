@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.10.0 - 2027-01-01
+
+### Changed
+- Update Vox macOS app icon and monochrome menu bar tray icon (#41)
+
 ## 0.9.0 - 2026-12-31
 
 ### Changed

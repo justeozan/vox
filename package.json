@@ -1,6 +1,6 @@
 {
   "name": "vox",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Voice AI orchestration bar",
   "scripts": {
     "dev": "tauri dev --no-watch",
