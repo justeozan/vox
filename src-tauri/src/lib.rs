@@ -1850,10 +1850,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, "tray-quit", "Quit Vox", true, None::<&str>)?,
         ],
     )?;
-    let mut tray = TrayIconBuilder::new().menu(&menu);
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
+    let tray = TrayIconBuilder::new()
+        .menu(&menu)
+        .icon(tauri::include_image!("icons/tray-template.png"))
+        .icon_as_template(true);
     tray.build(app)?;
     Ok(())
 }
